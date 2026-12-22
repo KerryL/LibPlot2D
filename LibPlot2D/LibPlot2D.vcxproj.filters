@@ -135,6 +135,9 @@
     <ClInclude Include="..\include\lp2d\renderer\plotRenderer.h">
       <Filter>Header Files\renderer</Filter>
     </ClInclude>
+    <ClInclude Include="..\include\lp2d\renderer\curveDrawer.h">
+      <Filter>Header Files\renderer</Filter>
+    </ClInclude>
     <ClInclude Include="..\include\lp2d\renderer\renderWindow.h">
       <Filter>Header Files\renderer</Filter>
     </ClInclude>
@@ -261,6 +264,9 @@
       <Filter>Source Files\renderer</Filter>
     </ClCompile>
     <ClCompile Include="..\src\renderer\plotRenderer.cpp">
+      <Filter>Source Files\renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\renderer\curveDrawer.cpp">
       <Filter>Source Files\renderer</Filter>
     </ClCompile>
     <ClCompile Include="..\src\renderer\renderWindow.cpp">

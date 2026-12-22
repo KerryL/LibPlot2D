@@ -117,12 +117,37 @@ const std::string PlotRenderer::mDefaultVertexShader(
 //=============================================================================
 PlotRenderer::PlotRenderer(GuiInterface& guiInterface, wxWindow &parent,
 	wxWindowID id, const wxGLAttributes& attr) : RenderWindow(parent, id, attr,
-	wxDefaultPosition, wxDefaultSize), mGuiInterface(guiInterface)
+	wxDefaultPosition, wxDefaultSize), mGuiInterface(guiInterface),
+	mCurveDrawer(*this)
 {
 	SetView3D(false);
 	SetDropTarget(static_cast<wxDropTarget*>(new DropTarget(guiInterface)));
 	CreateActors();
 	guiInterface.SetRenderWindow(this);
+}
+
+//=============================================================================
+// Class:			PlotRenderer
+// Function:		~PlotRenderer
+//
+// Description:		Destructor for PlotRenderer class.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+PlotRenderer::~PlotRenderer()
+{
+	// Need to ensure the proper context is active when OpenGL objects are freed
+	std::lock_guard<std::mutex> lock(GetRenderMutex());
+	MakeCurrent();
+	mCurveDrawer.FreeOpenGLObjects();
 }
 
 //=============================================================================
@@ -465,7 +490,6 @@ void PlotRenderer::OnMouseMoveEvent(wxMouseEvent &event)
 		(!mObservedRightButtonDown && event.RightIsDown()) ||
 		mIgnoreNextMouseMove)// mIgnoreNextMouseMove prevents panning on maximize by double clicking title bar or after creating a context menu
 	{
-		mPlot->SetPrettyCurves((mCurveQuality & CurveQuality::HighStatic) != 0);
 		mIgnoreNextMouseMove = false;
 		StoreMousePosition(event);
 		return;
@@ -491,8 +515,6 @@ void PlotRenderer::OnMouseMoveEvent(wxMouseEvent &event)
 		StoreMousePosition(event);
 		return;
 	}
-
-	mPlot->SetPrettyCurves((mCurveQuality & CurveQuality::HighDrag) != 0);
 	StoreMousePosition(event);
 	UpdateDisplay();
 	Update();// Repaint immediately to keep interactions smooth
@@ -520,8 +542,6 @@ void PlotRenderer::OnRightButtonUpEvent(wxMouseEvent &event)
 
 	if (!mObservedRightButtonDown)
 		return;
-
-	mPlot->SetPrettyCurves((mCurveQuality & CurveQuality::HighStatic) != 0);
 
 	if (!mZoomBox->GetIsVisible())// TODO:  And if not zooming by dragging right mouse button
 	{
@@ -843,7 +863,6 @@ void PlotRenderer::SetMinorGridOff()
 void PlotRenderer::SetCurveQuality(const CurveQuality& curveQuality)
 {
 	mCurveQuality = curveQuality;
-	mPlot->SetPrettyCurves((mCurveQuality & CurveQuality::HighStatic) != 0);
 }
 
 //=============================================================================
@@ -1890,8 +1909,6 @@ void PlotRenderer::OnLeftButtonUpEvent(wxMouseEvent& event)
 
 	if (!mObservedLeftButtonDown)
 		return;
-
-	mPlot->SetPrettyCurves((mCurveQuality & CurveQuality::HighStatic) != 0);
 
 	if (mDraggingLegend)
 	{
@@ -3106,13 +3123,7 @@ double PlotRenderer::ComputeTickSpacing(const double &min, const double &max,
 //=============================================================================
 wxImage PlotRenderer::GetImage() const
 {
-	mPlot->SetPrettyCurves((mCurveQuality & CurveQuality::HighWrite) != 0);
-	if (((mCurveQuality & CurveQuality::HighStatic) != 0) != ((mCurveQuality & CurveQuality::HighWrite) != 0))
-		{/*UpdateDisplay();*/}// TODO:  Can't call from const method, so HighQualityWrite flag currently doesn't work
-
-	wxImage newImage(RenderWindow::GetImage());
-	mPlot->SetPrettyCurves((mCurveQuality & CurveQuality::HighStatic) != 0);
-	return newImage;
+	return RenderWindow::GetImage();
 }
 
 //=============================================================================
@@ -3134,44 +3145,6 @@ wxImage PlotRenderer::GetImage() const
 unsigned long long PlotRenderer::GetTotalPointCount() const
 {
 	return mPlot->GetTotalPointCount();
-}
-
-//=============================================================================
-// Class:			PlotRenderer
-// Function:		LoadModelviewUniform
-//
-// Description:		Loads the specified modelview matrix to the openGL uniform.
-//
-// Input Arguments:
-//		mv	= const Modelview&
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		None
-//
-//=============================================================================
-void PlotRenderer::LoadModelviewUniform(const Modelview& mv)
-{
-	float glModelviewMatrix[16];
-
-	switch(mv)
-	{
-	case Modelview::Left:
-		ConvertMatrixToGL(mLeftModelview, glModelviewMatrix);
-		break;
-
-	case Modelview::Right:
-		ConvertMatrixToGL(mRightModelview, glModelviewMatrix);
-		break;
-
-	default:
-	case Modelview::Fixed:
-		ConvertMatrixToGL(mModelviewMatrix, glModelviewMatrix);
-	}
-
-	glUniformMatrix4fv(mShaders[0].uniformLocations[mModelviewName], 1, GL_FALSE, glModelviewMatrix);
 }
 
 //=============================================================================

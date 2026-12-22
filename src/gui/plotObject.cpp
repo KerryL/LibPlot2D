@@ -26,6 +26,9 @@
 #include "lp2d/utilities/dataset2D.h"
 #include "lp2d/utilities/fontFinder.h"
 
+// Standard C++ headers
+#include <limits>
+
 namespace LibPlot2D
 {
 
@@ -196,7 +199,6 @@ void PlotObject::InitializeFonts()
 void PlotObject::Update()
 {
 	FormatPlot();
-	ComputeTransformationMatrices();
 
 	mRenderer.UpdateCursors();
 	mGuiInterface.UpdateCursorValues(
@@ -964,32 +966,28 @@ void PlotObject::MatchYAxes()
 //=============================================================================
 void PlotObject::GetAxisExtremes(const Dataset2D &data, Axis *yAxis)
 {
-	unsigned int i;
-	for (i = 0; i < data.GetNumberOfPoints(); ++i)
+	// This processes every point each time the plot changes, so it needs to be fast
+	const auto expandRange([](const std::vector<double>& values, double& minimum, double& maximum)
 	{
-		if (PlotMath::IsValid<double>(data.GetX()[i]))
+		const double limit(std::numeric_limits<double>::max());
+		double lower(minimum);
+		double upper(maximum);
+		for (const auto& v : values)
 		{
-			if (data.GetX()[i] > mXMaxOriginal)
-				mXMaxOriginal = data.GetX()[i];
-			else if (data.GetX()[i] < mXMinOriginal)
-				mXMinOriginal = data.GetX()[i];
+			// Ignores NaN and infinity
+			lower = v < lower && v >= -limit ? v : lower;
+			upper = v > upper && v <= limit ? v : upper;
 		}
 
-		if (yAxis == mAxisLeft && PlotMath::IsValid<double>(data.GetY()[i]))
-		{
-			if (data.GetY()[i] > mYLeftMaxOriginal)
-				mYLeftMaxOriginal = data.GetY()[i];
-			else if (data.GetY()[i] < mYLeftMinOriginal)
-				mYLeftMinOriginal = data.GetY()[i];
-		}
-		else if (yAxis == mAxisRight && PlotMath::IsValid<double>(data.GetY()[i]))
-		{
-			if (data.GetY()[i] > mYRightMaxOriginal)
-				mYRightMaxOriginal = data.GetY()[i];
-			else if (data.GetY()[i] < mYRightMinOriginal)
-				mYRightMinOriginal = data.GetY()[i];
-		}
-	}
+		minimum = lower;
+		maximum = upper;
+	});
+
+	expandRange(data.GetX(), mXMinOriginal, mXMaxOriginal);
+	if (yAxis == mAxisLeft)
+		expandRange(data.GetY(), mYLeftMinOriginal, mYLeftMaxOriginal);
+	else if (yAxis == mAxisRight)
+		expandRange(data.GetY(), mYRightMinOriginal, mYRightMaxOriginal);
 }
 
 //=============================================================================
@@ -2084,10 +2082,7 @@ void PlotObject::SetRightLogarithmic(const bool &log)
 void PlotObject::FormatCurves()
 {
 	for (auto& plot : mPlotList)
-	{
 		plot->SetModified();
-		plot->SetPretty(mPretty);
-	}
 }
 
 //=============================================================================
@@ -2197,73 +2192,6 @@ unsigned long long PlotObject::GetTotalPointCount() const
 		count += data->GetNumberOfPoints();
 
 	return count;
-}
-
-//=============================================================================
-// Class:			PlotObject
-// Function:		ComputeTransformationMatrices
-//
-// Description:		Calculates the transformation matrices for plot curves
-//					associated with the right and left y-axes.
-//
-// Input Arguments:
-//		None
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		None
-//
-//=============================================================================
-void PlotObject::ComputeTransformationMatrices()
-{
-	Eigen::Matrix4d left(Eigen::Matrix4d::Identity());
-	Eigen::Matrix4d right(Eigen::Matrix4d::Identity());
-
-	// Must match the shift applied when rendering the axes and gridlines
-	RenderWindow::ShiftForExactPixelization(left);
-	RenderWindow::ShiftForExactPixelization(right);
-
-	RenderWindow::Translate(left, Eigen::Vector3d(
-		mAxisLeft->GetOffsetFromWindowEdge(),
-		mAxisBottom->GetOffsetFromWindowEdge(), 0.0));
-	RenderWindow::Translate(right, Eigen::Vector3d(
-		mAxisLeft->GetOffsetFromWindowEdge(),
-		mAxisBottom->GetOffsetFromWindowEdge(), 0.0));
-
-	int width, height;
-	mRenderer.GetSize(&width, &height);
-
-	const double plotAreaWidth{ static_cast<double>(
-		width - mAxisLeft->GetOffsetFromWindowEdge()
-		- mAxisRight->GetOffsetFromWindowEdge()) };
-	const double plotAreaHeight{ static_cast<double>(
-		height - mAxisBottom->GetOffsetFromWindowEdge()
-		- mAxisTop->GetOffsetFromWindowEdge()) };
-
-	const double xScale{ plotAreaWidth /
-		(mRenderer.DoXScale(mAxisBottom->GetMaximum())
-		- mRenderer.DoXScale(mAxisBottom->GetMinimum())) };
-	const double leftYScale{ plotAreaHeight /
-		(mRenderer.DoLeftYScale(mAxisLeft->GetMaximum())
-		- mRenderer.DoLeftYScale(mAxisLeft->GetMinimum())) };
-	const double rightYScale{ plotAreaHeight /
-		(mRenderer.DoRightYScale(mAxisRight->GetMaximum())
-		- mRenderer.DoRightYScale(mAxisRight->GetMinimum())) };
-
-	RenderWindow::Scale(left, Eigen::Vector3d(xScale, leftYScale, 1.0));
-	RenderWindow::Scale(right, Eigen::Vector3d(xScale, rightYScale, 1.0));
-
-	RenderWindow::Translate(left, Eigen::Vector3d(
-		-mRenderer.DoXScale(mAxisBottom->GetMinimum()),
-		-mRenderer.DoLeftYScale(mAxisLeft->GetMinimum()), 0.0));
-	RenderWindow::Translate(right, Eigen::Vector3d(
-		-mRenderer.DoXScale(mAxisBottom->GetMinimum()),
-		-mRenderer.DoRightYScale(mAxisRight->GetMinimum()), 0.0));
-
-	mRenderer.SetLeftModelview(left);
-	mRenderer.SetRightModelview(right);
 }
 
 //=============================================================================

@@ -134,12 +134,6 @@ public:
 
 	/// @}
 
-	/// Sets the flag indicating whether or not to use the higher quality
-	/// rendering algorithm.
-	///
-	/// \param pretty Set true to use the higher quality rendering algorithm.
-	void SetPrettyCurves(const bool &pretty) { mPretty = pretty; }
-
 	/// \name Text object controls
 	/// @{
 
@@ -255,8 +249,6 @@ private:
 	bool mLeftUsed;
 	bool mRightUsed = false;
 
-	bool mPretty;
-
 	double mXMajorResolution;
 	double mYLeftMajorResolution;
 	double mYRightMajorResolution;
@@ -271,7 +263,6 @@ private:
 
 	// Handles all of the formatting for the plot
 	void FormatPlot();
-	void ComputeTransformationMatrices();
 
 	// Handles the spacing of the axis ticks
 	void AutoScaleAxis(double &min, double &max, double &majorRes,

@@ -50,6 +50,7 @@
     <ClInclude Include="..\include\lp2d\renderer\primitives\primitive.h" />
     <ClInclude Include="..\include\lp2d\renderer\primitives\textRendering.h" />
     <ClInclude Include="..\include\lp2d\renderer\primitives\zoomBox.h" />
+    <ClInclude Include="..\include\lp2d\renderer\curveDrawer.h" />
     <ClInclude Include="..\include\lp2d\renderer\renderWindow.h" />
     <ClInclude Include="..\include\lp2d\renderer\text.h" />
     <ClInclude Include="..\include\lp2d\utilities\arrayStringCompare.h" />
@@ -101,6 +102,7 @@
     <ClCompile Include="..\src\renderer\primitives\primitive.cpp" />
     <ClCompile Include="..\src\renderer\primitives\textRendering.cpp" />
     <ClCompile Include="..\src\renderer\primitives\zoomBox.cpp" />
+    <ClCompile Include="..\src\renderer\curveDrawer.cpp" />
     <ClCompile Include="..\src\renderer\renderWindow.cpp" />
     <ClCompile Include="..\src\renderer\text.cpp" />
     <ClCompile Include="..\src\utilities\arrayStringCompare.cpp" />

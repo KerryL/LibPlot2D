@@ -17,7 +17,7 @@
 // Local headers
 #include "lp2d/renderer/primitives/primitive.h"
 #include "lp2d/utilities/managedList.h"
-#include "lp2d/renderer/line.h"
+#include "lp2d/renderer/curveDrawer.h"
 
 namespace LibPlot2D
 {
@@ -52,13 +52,6 @@ public:
 	///
 	/// \param size Size of the data marker.
 	inline void SetMarkerSize(const double &size) { mMarkerSize = size; mModified = true; }
-
-	/// Sets a flag indicating whether or not to use the higher-quality (but
-	/// slower) rendering algorithm.
-	///
-	/// \param pretty Set to true to use the rendering algorithm with better
-	///               anti-aliasing.
-	inline void SetPretty(const bool &pretty) { mPretty = pretty; mLine.SetPretty(pretty); mModified = true; }
 
 	/// Binds the curve to the specified x-axis.
 	///
@@ -99,18 +92,58 @@ private:
 
 	const Dataset2D& mData;
 
-	Line mLine;
-
-	bool mPretty = true;
 	double mLineSize = 1.0;
 	double mMarkerSize = -1.0;
 
-	bool PointIsValid(const unsigned int &i) const;
+	// Data is buffered once, normalized to +/-1 over the range of the curve
+	// so that large offsets (time stamps, for example) don't consume the
+	// precision of the buffered values.  Panning and zooming only change the
+	// transformation, which is computed with double precision.
+	struct Range
+	{
+		double center = 0.0;
+		double halfSpan = 0.0;
+	};
 
-	void BuildMarkers();
-	bool mMarkersBuilt = false;
+	Range mXRange;
+	Range mYRange;
+	bool mXIsSorted = false;
+	bool mHaveValidPoints = false;
 
-	void SetScissorArea() const;
+	bool mBuffered = false;
+	bool mBufferedXLogarithmic = false;
+	bool mBufferedYLogarithmic = false;
+	unsigned long long mBufferedHash = 0;
+
+	void BufferPoints();
+	unsigned long long ComputeDataHash() const;
+
+	// Conversion from (scaled) data values to pixels
+	struct PixelMap
+	{
+		double minimum;
+		double scale;
+		double offset;
+
+		double ToPixel(const double& value) const { return (value - minimum) * scale + offset; }
+	};
+
+	PixelMap GetPixelMap(const Axis& axis, const double& offset, const double& length) const;
+
+	// Limit on curve size, in pixels, for which the normalized values are
+	// accurate to within a small fraction of a pixel
+	static const double mMaxBufferedExtent;
+
+	void DrawBufferedCurve(CurveDrawer& drawer, const PixelMap& xMap,
+		const PixelMap& yMap, const double& width, const double& markerSize);
+	void DrawVisiblePortion(CurveDrawer& drawer, const CurveDrawer::Area& area,
+		const PixelMap& xMap, const PixelMap& yMap, const double& width,
+		const double& markerSize);
+
+	static bool ClipSegment(double& x1, double& y1, double& x2, double& y2,
+		const double& left, const double& bottom, const double& right, const double& top);
+	static void DrawTemporary(CurveDrawer& drawer, BufferInfo& buffer,
+		const double& size, const bool& markers);
 
 	enum class RangeSize
 	{
@@ -122,13 +155,6 @@ private:
 	bool RangeIsSmall() const;
 	RangeSize XRangeIsSmall() const;
 	RangeSize YRangeIsSmall() const;
-
-	double mXScale;
-	double mYScale;
-
-	void InitializeMarkerVertexBuffer();
-	static std::vector<double> DoLogarithmicScale(
-		const std::vector<double>& values);
 };
 
 }// namespace LibPlot2D

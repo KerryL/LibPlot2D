@@ -17,6 +17,7 @@
 
 // Local headers
 #include "lp2d/renderer/renderWindow.h"
+#include "lp2d/renderer/curveDrawer.h"
 #include "lp2d/renderer/primitives/legend.h"
 #include "lp2d/utilities/flagEnum.h"
 
@@ -54,9 +55,11 @@ public:
 	/// \param attr		    Requested OpenGL canvas/context attributes.
 	PlotRenderer(GuiInterface& guiInterface, wxWindow &parent, wxWindowID id,
 		const wxGLAttributes& attr);
-	~PlotRenderer() = default;
+	~PlotRenderer();
 
-	/// Enumeration of quality levels for drawing curves.
+	/// Enumeration of quality levels for drawing curves.  Curves are now always
+	/// drawn with smooth edges, so this has no effect.  It remains so existing
+	/// applications continue to compile.
 	enum class CurveQuality
 	{
 		AlwaysLow = 0,
@@ -251,29 +254,9 @@ public:
 
 	unsigned int GetVertexDimension() const override { return 2; }
 
-	/// Enumeration of available modelview matrices.
-	enum class Modelview
-	{
-		Fixed,
-		Left,
-		Right
-	};
-
-	/// Loads the specified matrix into the modelview uniform for the current
-	/// shader.
-	///
-	/// \param mv Source of matrix to load into the uniform.
-	void LoadModelviewUniform(const Modelview& mv);
-
-	/// Sets the valud of the modelview matrix.
-	///
-	/// \param m Value to assign to the modelview matrix.
-	void SetLeftModelview(const Eigen::Matrix4d& m) { mLeftModelview = m; }
-
-	/// Sets the valud of the modelview matrix.
-	///
-	/// \param m Value to assign to the modelview matrix.
-	void SetRightModelview(const Eigen::Matrix4d& m) { mRightModelview = m; }
+	/// Gets the object that draws the curves for this window.
+	/// \returns Object for drawing curves.
+	CurveDrawer& GetCurveDrawer() { return mCurveDrawer; }
 
 	/// \name Methods for applying scaling functions
 	/// @{
@@ -433,8 +416,7 @@ private:
 	bool mIgnoreNextMouseMove = false;
 	CurveQuality mCurveQuality = CurveQuality::AlwaysHigh;
 
-	Eigen::Matrix4d mLeftModelview;
-	Eigen::Matrix4d mRightModelview;
+	CurveDrawer mCurveDrawer;
 
 	// Function pointers for working with plot values
 	ScalingFunction mXScaleFunction = DoLineaerScale;
