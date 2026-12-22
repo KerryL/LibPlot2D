@@ -241,6 +241,186 @@ static void SelectAll(DataFile& file, DataFile::SelectionData& selection)
 		selection.selections.Add(i - 1);
 }
 
+/// Loads the specified columns from a file with the specified contents.
+static bool LoadText(const std::string& text, const wxArrayInt& columns, FileLoader::Contents& contents)
+{
+	DialogAnswers::Reset();
+	const TextFile file("lp2dA.csv", text);
+	FileLoader loader([&columns](DataFile&, DataFile::SelectionData& selection)
+	{
+		selection.selections = columns;
+	});
+	loader.RegisterAllBuiltInFileTypes();
+	const wxString name(_T("lp2dA.csv"));
+	contents = FileLoader::Contents();
+	return loader.Load(wxArrayString(1, &name), false, contents);
+}
+
+static wxArrayInt MakeList(const std::vector<int>& values)
+{
+	wxArrayInt list;
+	for (const auto& value : values)
+		list.Add(value);
+	return list;
+}
+
+TEST(LoaderReadsUnusualNumbers)
+{
+	FileLoader::Contents contents;
+	CHECK(LoadText("Time,A,B\r\n\"0\", 1,'2'\r\n1,+3,-4e-3\r\n2,,5,0x10\r\n3,.5,6.", MakeList({ 0, 1 }), contents));
+	CHECK(contents.curves.size() == 2);
+	if (contents.curves.size() == 2)
+	{
+		CHECK(contents.curves[0].data->GetX() == std::vector<double>({ 0.0, 1.0, 2.0, 3.0 }));
+		CHECK(contents.curves[0].data->GetY() == std::vector<double>({ 1.0, 3.0, 5.0, 0.5 }));
+		CHECK(contents.curves[1].data->GetY() == std::vector<double>({ 2.0, -4.0e-3, 16.0, 6.0 }));
+	}
+	CHECK(DialogAnswers::messages.IsEmpty());
+}
+
+TEST(LoaderSkipsTextColumns)
+{
+	const std::string text("Time,Note,A,B\n0,x,1,2\n1,y,3,4\n");
+	FileLoader::Contents contents;
+	CHECK(LoadText(text, MakeList({ 0 }), contents));
+	CHECK_TEXT(contents.curves[0].name, _T("A"));
+	CHECK(contents.curves[0].data->GetY() == std::vector<double>({ 1.0, 3.0 }));
+
+	CHECK(LoadText(text, MakeList({ 1 }), contents));
+	CHECK_TEXT(contents.curves[0].name, _T("B"));
+	CHECK(contents.curves[0].data->GetY() == std::vector<double>({ 2.0, 4.0 }));
+}
+
+TEST(LoaderStopsAtIncompleteRow)
+{
+	// The second row has enough numbers, but not in the selected column
+	FileLoader::Contents contents;
+	CHECK(LoadText("Time,A,B,C,D\n0,1,2,3,4\n1,1,2,3\n2,1,2,3,4\n", MakeList({ 0, 3 }), contents));
+	CHECK(DialogAnswers::messages.Count() == 1);
+	CHECK(contents.curves[0].data->GetNumberOfPoints() == 1);
+	CHECK(contents.curves[1].data->GetY() == std::vector<double>({ 4.0 }));
+}
+
+/// Loads the specified text using a custom format with channels "One" (scale = 2) and "Two" (scale = 10).
+static bool LoadCustom(const std::string& attributes, const std::string& text,
+	const wxArrayInt& columns, FileLoader::Contents& contents)
+{
+	const TextFile format("CustomFormats.xml", "<?xml version=\"1.0\"?><CUSTOM_FORMATS VERSION=\"1\">"
+		"<FORMAT NAME=\"Test\" DELIMITER=\",\" " + attributes + "><IDENTIFIER LOCATION=\"BOF\">A,</IDENTIFIER>"
+		"<CHANNEL COLUMN=\"1\" NAME=\"One\" SCALE=\"2\"/><CHANNEL COLUMN=\"2\" NAME=\"Two\" SCALE=\"10\"/>"
+		"</FORMAT></CUSTOM_FORMATS>");
+	return LoadText(text, columns, contents);
+}
+
+static void CheckCurve(const FileLoader::Contents& contents, const unsigned int& index,
+	const wxString& name, const std::vector<double>& x, const std::vector<double>& y)
+{
+	CHECK(index < contents.curves.size());
+	if (index >= contents.curves.size())
+		return;
+
+	CHECK_TEXT(contents.curves[index].name, name);
+	CHECK(contents.curves[index].data->GetX() == x);
+	CHECK(contents.curves[index].data->GetY() == y);
+}
+
+TEST(CustomFormatScales)
+{
+	if (wxFileExists(_T("CustomFormats.xml")))
+		return;// Don't replace the user's file
+
+	struct Example
+	{
+		std::string attributes;
+		std::string first;// First two times
+		std::string second;
+	};
+
+	// Results must be the same for all types of formats
+	for (const auto& example : { Example{ "", "0", "1" }, Example{ "TIME_FORMAT=\"M:S\" ", "0:05", "0:06" },
+		Example{ "ASYNC=\"TRUE\" ", "0", "1" }, Example{ "ASYNC=\"TRUE\" TIME_FORMAT=\"M:S\" ", "0:05", "0:06" } })
+	{
+		const std::vector<double> x({ 0.0, 1.0 });
+		const std::string text("A,B,C\n" + example.first + ",1,2\n" + example.second + ",3,4\n");
+		FileLoader::Contents contents;
+		CHECK(LoadCustom(example.attributes, text, MakeList({ 0, 1 }), contents));
+		CheckCurve(contents, 0, _T("One"), x, { 2.0, 6.0 });
+		CheckCurve(contents, 1, _T("Two"), x, { 20.0, 40.0 });
+
+		CHECK(LoadCustom(example.attributes, text, MakeList({ 1 }), contents));
+		CheckCurve(contents, 0, _T("Two"), x, { 20.0, 40.0 });
+
+		// Time isn't in the first column
+		CHECK(LoadCustom(example.attributes + "TIME_COLUMN=\"1\"", "A,Time,C\n10," + example.first
+			+ ",100\n20," + example.second + ",200\n", MakeList({ 0, 1 }), contents));
+		CheckCurve(contents, 0, _T("One"), x, { 20.0, 40.0 });
+		CheckCurve(contents, 1, _T("Two"), x, { 1000.0, 2000.0 });
+		CHECK(DialogAnswers::messages.IsEmpty());
+	}
+}
+
+TEST(AsynchronousDataSkipsBlankCells)
+{
+	if (wxFileExists(_T("CustomFormats.xml")))
+		return;// Don't replace the user's file
+
+	FileLoader::Contents contents;
+	CHECK(LoadCustom("ASYNC=\"TRUE\"", "A,B,C\n0,1,2\n1,,4\n2,5,\n\n", MakeList({ 0, 1 }), contents));
+	CheckCurve(contents, 0, _T("One"), { 0.0, 2.0 }, { 2.0, 10.0 });
+	CheckCurve(contents, 1, _T("Two"), { 0.0, 1.0 }, { 20.0, 40.0 });
+}
+
+TEST(XMLChannelsAndScales)
+{
+	if (wxFileExists(_T("CustomFormats.xml")))
+		return;// Don't replace the user's file
+
+	const TextFile format("CustomFormats.xml", "<?xml version=\"1.0\"?><CUSTOM_FORMATS VERSION=\"1\">"
+		"<FORMAT NAME=\"Test\" XML=\"TRUE\" DELIMITER=\";\" XDATA_NODE=\"x\" XDATA_KEY=\"v\" YDATA_NODE=\"y\" "
+		"YDATA_KEY=\"v\" CHANNEL_PARENT_NODE=\"list\" CHANNEL_NODE=\"channel\" CODE_KEY=\"id\">"
+		"<IDENTIFIER LOCATION=\"ROOT\">data</IDENTIFIER><CHANNEL CODE=\"b\" NAME=\"Two\" DISCARD_CODE=\"TRUE\" "
+		"SCALE=\"10\"/></FORMAT></CUSTOM_FORMATS>");
+	const std::string text("<?xml version=\"1.0\"?>\n<data><x v=\"0;1\"/><list><channel id=\"a\"><y v=\"1;2\"/></channel>"
+		"<channel id=\"b\"><y v=\"3;4\"/></channel><channel id=\"c\"><y v=\"5;6\"/></channel></list></data>\n");
+	const std::vector<double> x({ 0.0, 1.0 });
+	FileLoader::Contents contents;
+	CHECK(LoadText(text, MakeList({ 0, 1, 2 }), contents));
+	CheckCurve(contents, 0, _T("a"), x, { 1.0, 2.0 });
+	CheckCurve(contents, 1, _T("Two"), x, { 30.0, 40.0 });
+	CheckCurve(contents, 2, _T("c"), x, { 5.0, 6.0 });
+
+	CHECK(LoadText(text, MakeList({ 1 }), contents));
+	CheckCurve(contents, 0, _T("Two"), x, { 30.0, 40.0 });
+}
+
+TEST(LoaderReadsLargeFilesInOrder)
+{
+	// Large enough to use several threads
+	const int count(150000);
+	std::string text("Time,A,B\n");
+	for (int i = 0; i < count; ++i)
+	{
+		const std::string number(std::to_string(i));
+		text += i % 1000 == 7 ? "\"" + number + "\"," : number + ",";
+		text += number + ".5,-" + number + "\n";
+	}
+
+	FileLoader::Contents contents;
+	CHECK(LoadText(text, MakeList({ 0, 1 }), contents));
+	CHECK(contents.curves[0].data->GetNumberOfPoints() == static_cast<unsigned int>(count));
+	bool correct(true);
+	for (int i = 0; i < count; ++i)
+		correct = correct && contents.curves[0].data->GetX()[i] == i
+			&& contents.curves[0].data->GetY()[i] == i + 0.5 && contents.curves[1].data->GetY()[i] == -i;
+	CHECK(correct);
+
+	// Errors are reported for the correct row (the first row is the header)
+	const auto position(text.find("\n100000,") + 8);
+	CHECK(!LoadText(text.substr(0, position) + "x" + text.substr(position), MakeList({ 0 }), contents));
+	CHECK(DialogAnswers::messages.Count() == 1);
+	CHECK(!DialogAnswers::messages.IsEmpty() && DialogAnswers::messages.Last().Contains(_T("row 100002, column 2,")));
+}
+
 TEST(LoaderCombinesFiles)
 {
 	const TextFile first("lp2dA.csv", "Time [sec],A,B\n0,1,2\n1,3,4\n");

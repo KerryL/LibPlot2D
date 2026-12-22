@@ -12,6 +12,7 @@
 // Desc:  Runs the tests.  Pass part of a test name to run only matching tests.
 
 // Local headers
+#include "plotFixture.h"
 #include "testFramework.h"
 
 // wxWidgets headers
@@ -33,6 +34,7 @@ public:
 		_set_error_mode(_OUT_TO_STDERR);
 		_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
+		DialogAnswers::Install();// Nobody is there to close them
 		wxInitAllImageHandlers();
 		SetExitOnFrameDelete(false);
 		return true;

@@ -93,7 +93,8 @@ bool CustomXMLFile::ExtractData(std::ifstream& WXUNUSED(file),
 	const wxArrayInt &choices, std::vector<std::vector<double>>& rawData,
 	std::vector<double> &factors, wxString &errorString) const
 {
-	if (!ExtractXData(rawData, factors, errorString))
+	SelectColumns(choices, factors);// Removes scales for channels that are not selected
+	if (!ExtractXData(rawData, errorString))
 		return false;
 
 	wxXmlDocument document(mFileName);
@@ -112,13 +113,13 @@ bool CustomXMLFile::ExtractData(std::ifstream& WXUNUSED(file),
 	{
 		if (node->GetName() == mFileFormat.GetXMLChannelNode())
 		{
-			if (!ArrayContainsValue(channelCount++, choices))
+			if (!ArrayContainsValue(++channelCount, choices))// Index 0 is the X data
 			{
 				node = node->GetNext();
 				continue;
 			}
 
-			if (ExtractYData(node, rawData, factors, set, errorString))
+			if (ExtractYData(node, rawData, set, errorString))
 				++set;
 			else
 			{
@@ -138,7 +139,6 @@ bool CustomXMLFile::ExtractData(std::ifstream& WXUNUSED(file),
 // Description:		Reads the X-data into the rawData array.
 //
 // Input Arguments:
-//		factors		= std::vector<double>& containing the list of scaling factors
 //
 // Output Arguments:
 //		rawData		= std::vector<std::vector<double>>& containing the data
@@ -149,7 +149,7 @@ bool CustomXMLFile::ExtractData(std::ifstream& WXUNUSED(file),
 //
 //=============================================================================
 bool CustomXMLFile::ExtractXData(std::vector<std::vector<double>>& rawData,
-	std::vector<double> &factors, wxString& errorString) const
+	wxString& errorString) const
 {
 	wxXmlDocument document(mFileName);
 	wxXmlNode *node = FollowNodePath(document, mFileFormat.GetXMLXDataNode());
@@ -167,7 +167,7 @@ bool CustomXMLFile::ExtractXData(std::vector<std::vector<double>>& rawData,
 		errorString = _T("Could not read x-data!");
 		return false;
 	}
-	if (!DataStringToVector(data, rawData[0], factors[0], errorString))
+	if (!DataStringToVector(data, rawData[0], errorString))
 		return false;
 
 	return true;
@@ -181,7 +181,6 @@ bool CustomXMLFile::ExtractXData(std::vector<std::vector<double>>& rawData,
 //
 // Input Arguments:
 //		channel		= wxXmlNode*
-//		factors		= std::vector<double>& containing the list of scaling factors
 //		set			= const unsigned int&
 //
 // Output Arguments:
@@ -193,7 +192,7 @@ bool CustomXMLFile::ExtractXData(std::vector<std::vector<double>>& rawData,
 //
 //=============================================================================
 bool CustomXMLFile::ExtractYData(wxXmlNode *channel,
-	std::vector<std::vector<double>>&rawData, std::vector<double> &factors,
+	std::vector<std::vector<double>>&rawData,
 	const unsigned int &set, wxString& errorString) const
 {
 	channel = FollowNodePath(channel, mFileFormat.GetXMLYDataNode());
@@ -209,7 +208,7 @@ bool CustomXMLFile::ExtractYData(wxXmlNode *channel,
 		errorString = _T("Could not read y-data!");
 		return false;
 	}
-	if (!DataStringToVector(data, rawData[set], factors[set], errorString))
+	if (!DataStringToVector(data, rawData[set], errorString))
 		return false;
 	if (rawData[set].size() != rawData[0].size())
 	{
@@ -386,7 +385,6 @@ wxArrayString CustomXMLFile::SeparateNodes(const wxString &nodePath) const
 // Input Arguments:
 //		data		= const wxString&
 //		dataVector	= const std::vector<double>&
-//		factor		= const double&
 //
 // Output Arguments:
 //		errorString&	= wxString
@@ -396,7 +394,7 @@ wxArrayString CustomXMLFile::SeparateNodes(const wxString &nodePath) const
 //
 //=============================================================================
 bool CustomXMLFile::DataStringToVector(const wxString &data,
-	std::vector<double> &dataVector, const double &factor, wxString& errorString) const
+	std::vector<double> &dataVector, wxString& errorString) const
 {
 	double value;
 	wxArrayString parsed(ParseLineIntoColumns(data, mFileFormat.GetDelimiter()));
@@ -407,7 +405,7 @@ bool CustomXMLFile::DataStringToVector(const wxString &data,
 			errorString = _T("Error processing XML Data");
 			return false;
 		}
-		dataVector.push_back(value * factor);
+		dataVector.push_back(value);
 	}
 
 	return true;

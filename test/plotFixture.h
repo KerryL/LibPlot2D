@@ -38,6 +38,9 @@ public:
 	static bool acceptOthers;///< True to press OK in all other dialogs.
 	static wxArrayString messages;///< Text of all message boxes.
 
+	/// Prevents dialogs from being shown.  Must be called before running any tests.
+	static void Install();
+
 	static void Reset();
 };
 

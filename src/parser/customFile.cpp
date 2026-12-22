@@ -12,6 +12,9 @@
 // Desc:  File class for custom (non-XML) files defined by the user using
 //        an XML file.
 
+// Standard C++ headers
+#include <algorithm>
+
 // Local headers
 #include "lp2d/parser/customFile.h"
 #include "lp2d/utilities/dataset2D.h"
@@ -214,9 +217,11 @@ bool CustomFile::ExtractSpecialData(std::ifstream &file,
 	const wxArrayInt &choices, std::vector<std::vector<double>>& rawData,
 	std::vector<double> &factors, wxString &errorString) const
 {
+	const std::vector<unsigned int> columns(SelectColumns(choices, factors));
+	const unsigned int lastColumn(*std::max_element(columns.begin(), columns.end()));
+
 	std::string nextLine;
 	wxArrayString parsed;
-	unsigned int curveCount(choices.size() + 1);
 	unsigned int lineNumber(mHeaderLines);
 	double timeZero(-1.0);
 
@@ -224,7 +229,12 @@ bool CustomFile::ExtractSpecialData(std::ifstream &file,
 	{
 		++lineNumber;
 		parsed = ParseLineIntoColumns(nextLine, mDelimiter);
-		if (parsed.size() < curveCount && parsed.size() > 0)
+		if (parsed.IsEmpty())
+			continue;
+
+		// Asynchronous data doesn't require a value in every column
+		if (parsed.size() < columns.size() || parsed.size() <= mTimeColumn ||
+			(!mFileFormat.IsAsynchronous() && parsed.size() <= lastColumn))
 		{
 			if (!file.eof() &&
 				(mFileFormat.GetEndIdentifier().IsEmpty() ||
@@ -234,21 +244,13 @@ bool CustomFile::ExtractSpecialData(std::ifstream &file,
 			return true;
 		}
 
-		if (mFileFormat.IsAsynchronous())
+		const bool success(mFileFormat.IsAsynchronous() ?
+			ExtractAsynchronousData(timeZero, parsed, columns, rawData, errorString) :
+			ExtractSynchronousData(timeZero, parsed, columns, rawData, errorString));
+		if (!success)
 		{
-			if (!ExtractAsynchronousData(timeZero, parsed, rawData, factors, choices, errorString))
-			{
-				errorString.Append(wxString::Format(" at line %i", lineNumber));
-				return false;
-			}
-		}
-		else
-		{
-			if (!ExtractSynchronousData(timeZero, parsed, rawData, factors, choices, errorString))
-			{
-				errorString.Append(wxString::Format(" at line %i", lineNumber));
-				return false;
-			}
+			errorString.Append(wxString::Format(" at line %u", lineNumber));
+			return false;
 		}
 	}
 
@@ -264,8 +266,7 @@ bool CustomFile::ExtractSpecialData(std::ifstream &file,
 // Input Arguments:
 //		timeZero	= double&
 //		parsedLine	= const wxArrayString&
-//		factors		= std::vector<double>&
-//		choices		= const wxArrayInt&
+//		columns		= const std::vector<unsigned int>&, time column, followed by others
 //
 // Output Arguments:
 //		rawData		= std::vector<std::vector<double>>& containing the data
@@ -276,41 +277,21 @@ bool CustomFile::ExtractSpecialData(std::ifstream &file,
 //
 //=============================================================================
 bool CustomFile::ExtractAsynchronousData(double &timeZero,
-	const wxArrayString &parsedLine, std::vector<std::vector<double>>& rawData,
-	std::vector<double> &factors, const wxArrayInt &choices,
-	wxString& WXUNUSED(errorString)) const
+	const wxArrayString &parsedLine, const std::vector<unsigned int>& columns,
+	std::vector<std::vector<double>>& rawData, wxString& errorString) const
 {
-	double time, value;
-	unsigned int set(0);
-	if (!mFileFormat.GetTimeFormat().IsEmpty())
-	{
-		time = GetTimeValue(parsedLine[0], mFileFormat.GetTimeFormat(),
-			mFileFormat.GetTimeUnits());
-		if (timeZero < 0.0)
-			timeZero = time;
-	}
-	else
-	{
-		parsedLine[0].ToDouble(&time);
-		timeZero = 0.0;
-	}
+	double time;
+	if (!ExtractTime(timeZero, parsedLine[columns[0]], time, errorString))
+		return false;
 
-	for (unsigned int i = 0; i < parsedLine.size(); ++i)
+	for (std::vector<unsigned int>::size_type i = 1; i < columns.size(); ++i)
 	{
-		if (i == mTimeColumn)
-			continue;
+		double value;
+		if (columns[i] >= parsedLine.size() || !StripQuotes(parsedLine[columns[i]]).ToDouble(&value))
+			continue;// No value for this channel at this time
 
-		if (!ArrayContainsValue(i, choices))
-			continue;
-
-		if (!parsedLine[i].ToDouble(&value))
-		{
-			++set;
-			continue;
-		}
-		rawData[set * 2].push_back((time - timeZero) * factors[0]);
-		rawData[set * 2 + 1].push_back(value * factors[i]);
-		++set;
+		rawData[(i - 1) * 2].push_back(time);
+		rawData[(i - 1) * 2 + 1].push_back(value);
 	}
 
 	return true;
@@ -325,8 +306,7 @@ bool CustomFile::ExtractAsynchronousData(double &timeZero,
 // Input Arguments:
 //		timeZero	= double&
 //		parsedLine	= const wxArrayString&
-//		factors		= std::vector<double>&
-//		choices		= const wxArrayInt&
+//		columns		= const std::vector<unsigned int>&, time column, followed by others
 //
 // Output Arguments:
 //		rawData		= std::vector<std::vector<double>>& containing the data
@@ -337,41 +317,64 @@ bool CustomFile::ExtractAsynchronousData(double &timeZero,
 //
 //=============================================================================
 bool CustomFile::ExtractSynchronousData(double &timeZero,
-	const wxArrayString &parsedLine, std::vector<std::vector<double>>& rawData,
-	std::vector<double> &factors, const wxArrayInt &choices,
-	wxString &errorString) const
+	const wxArrayString &parsedLine, const std::vector<unsigned int>& columns,
+	std::vector<std::vector<double>>& rawData, wxString &errorString) const
 {
-	unsigned int i, set(0), timeSet(0);
-	for (i = 0; i < parsedLine.size(); ++i)
+	double value;
+	if (!ExtractTime(timeZero, parsedLine[columns[0]], value, errorString))
+		return false;
+	rawData[0].push_back(value);
+
+	for (std::vector<unsigned int>::size_type i = 1; i < columns.size(); ++i)
 	{
-		if (i == mTimeColumn || ArrayContainsValue(i, choices))
+		if (!StripQuotes(parsedLine[columns[i]]).ToDouble(&value))
 		{
-			double value;
-			if (i == mTimeColumn && !mFileFormat.GetTimeFormat().IsEmpty())
-			{
-				double time;
-				time = GetTimeValue(parsedLine[i], mFileFormat.GetTimeFormat(),
-					mFileFormat.GetTimeUnits());
-				if (timeZero < 0.0)
-					timeZero = time;
-				value = time - timeZero;
-			}
-			else if (!StripQuotes(parsedLine[i]).ToDouble(&value))
-			{
-				errorString = _T("Failed to convert string to number");
-				return false;
-			}
-
-			if (i == mTimeColumn)
-				timeSet = set;
-
-			rawData[set].push_back(value * factors[set]);
-			++set;
+			errorString = _T("Failed to convert string to number");
+			return false;
 		}
+		rawData[i].push_back(value);
 	}
 
-	if (timeSet > 0)
-		std::swap(rawData[0], rawData[timeSet]);
+	return true;
+}
+
+//=============================================================================
+// Class:			CustomFile
+// Function:		ExtractTime
+//
+// Description:		Converts text to time.  If there is a special format, the time
+//					is relative to the first time in the file.
+//
+// Input Arguments:
+//		timeZero	= double&, negative if this is the first time
+//		text		= const wxString&
+//
+// Output Arguments:
+//		timeZero	= double&
+//		time		= double&
+//		errorString	= wxString&
+//
+// Return Value:
+//		bool, true for success, false otherwise
+//
+//=============================================================================
+bool CustomFile::ExtractTime(double& timeZero, const wxString& text,
+	double& time, wxString& errorString) const
+{
+	if (mFileFormat.GetTimeFormat().IsEmpty())
+	{
+		if (!StripQuotes(text).ToDouble(&time))
+		{
+			errorString = _T("Failed to convert string to number");
+			return false;
+		}
+		return true;
+	}
+
+	time = GetTimeValue(text, mFileFormat.GetTimeFormat(), mFileFormat.GetTimeUnits());
+	if (timeZero < 0.0)
+		timeZero = time;
+	time -= timeZero;
 
 	return true;
 }
@@ -405,7 +408,8 @@ void CustomFile::AssembleAsynchronousDatasets(
 		std::unique_ptr<Dataset2D> dataset(std::make_unique<Dataset2D>(rawData[i].size()));
 		std::copy(rawData[i].begin(), rawData[i].end(), dataset->GetX().begin());
 		std::copy(rawData[i + 1].begin(), rawData[i + 1].end(), dataset->GetY().begin());
-		*dataset *= mScales[i / 2];
+		dataset->MultiplyXData(mScales[0]);
+		*dataset *= mScales[i / 2 + 1];// First scale is for the time column
 		mData.push_back(std::move(dataset));
 	}
 }

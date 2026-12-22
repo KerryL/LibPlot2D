@@ -12,7 +12,20 @@
 // Desc:  Base class for data file classes.
 
 // Standard C++ headers
+#include <algorithm>
+#include <cerrno>
+#include <clocale>
+#include <cstdlib>
+#include <cstring>
+#include <future>
 #include <locale>
+#include <thread>
+
+#if defined(__has_include)
+#if __has_include(<charconv>)
+#include <charconv>
+#endif
+#endif
 
 // Local headers
 #include "lp2d/parser/dataFile.h"
@@ -163,39 +176,41 @@ wxArrayInt DataFile::AdjustForSkippedColumns(const wxArrayInt& selections) const
 //=============================================================================
 unsigned int DataFile::AdjustForSkippedColumns(const unsigned int &selectionIndex) const
 {
-	unsigned int adjustment(0);
-	for (const unsigned int& col : mNonNumericColumns)
+	unsigned int column(0);
+	unsigned int remaining(selectionIndex);
+	while (true)
 	{
-		if (col <= selectionIndex + adjustment)
-			++adjustment;
-		else
-			break;
+		if (IsPlottableColumn(column))
+		{
+			if (remaining == 0)
+				return column;
+			--remaining;
+		}
+		++column;
 	}
-
-	return AdjustForTimeColumn(selectionIndex + adjustment);
 }
 
 //=============================================================================
 // Class:			DataFile
-// Function:		AdjustForTimeColumn
+// Function:		IsPlottableColumn
 //
-// Description:		Adjusts the indices to account for the time column.
+// Description:		Checks if the user can select the specified column (i.e. it
+//					contains numbers, and it isn't the time column).
 //
 // Input Arguments:
-//		selectionIndex	= const unsigned int&
+//		column	= const unsigned int&
 //
 // Output Arguments:
 //		None
 //
 // Return Value:
-//		unsigned int
+//		bool
 //
 //=============================================================================
-unsigned int DataFile::AdjustForTimeColumn(const unsigned int &selectionIndex) const
+bool DataFile::IsPlottableColumn(const unsigned int& column) const
 {
-	if (selectionIndex < mTimeColumn)
-		return selectionIndex;
-	return selectionIndex + 1;
+	return column != mTimeColumn
+		&& mNonNumericColumns.Index(static_cast<int>(column)) == wxNOT_FOUND;
 }
 
 //=============================================================================
@@ -220,7 +235,8 @@ bool DataFile::Load(const SelectionData &selectionInfo)
 	const auto adjustedSelections(AdjustForSkippedColumns(selectionInfo.selections));
 	mSelectedDescriptions = RemoveUnwantedDescriptions(mDescriptions, adjustedSelections);
 
-	std::ifstream file(mFileName.mb_str(), std::ios::in);
+	// Binary mode is much faster on Windows, and the parsers ignore the \r at the end of each line
+	std::ifstream file(mFileName.mb_str(), std::ios::in | std::ios::binary);
 	if (!file.is_open())
 	{
 		wxMessageBox(_T("Could not open file '") + mFileName + _T("'!"),
@@ -503,7 +519,7 @@ wxArrayString DataFile::ParseLineIntoColumns(wxString line,
 		start = end + 1;
 	}
 
-	if (!mIgnoreConsecutiveDelimiters && line.Last() == delimiter)
+	if (!mIgnoreConsecutiveDelimiters && !line.IsEmpty() && line.Last() == delimiter)
 		parsed.Add(wxEmptyString);
 
 	return parsed;
@@ -672,6 +688,49 @@ unsigned int DataFile::GetRawDataSize(const unsigned int &selectedCount) const
 
 //=============================================================================
 // Class:			DataFile
+// Function:		SelectColumns
+//
+// Description:		Determines which columns are required, and removes the scales of
+//					the other columns.
+//
+// Input Arguments:
+//		choices	= const wxArrayInt&
+//		factors	= std::vector<double>&, for all descriptions
+//
+// Output Arguments:
+//		factors	= std::vector<double>&, for the returned columns
+//
+// Return Value:
+//		std::vector<unsigned int>, time column followed by the selected columns
+//
+//=============================================================================
+std::vector<unsigned int> DataFile::SelectColumns(const wxArrayInt& choices,
+	std::vector<double>& factors) const
+{
+	// Both the scales and the returned columns are in the order of the descriptions, which begin
+	// with the time column and don't include skipped columns
+	std::vector<unsigned int> columns(1, mTimeColumn);
+	std::vector<double> newFactors(1, factors[0]);
+	unsigned int column(0);
+	for (std::vector<double>::size_type i = 1; i < factors.size(); ++column)
+	{
+		if (!IsPlottableColumn(column))
+			continue;
+
+		if (ArrayContainsValue(column, choices))
+		{
+			columns.push_back(column);
+			newFactors.push_back(factors[i]);
+		}
+		++i;
+	}
+	factors = newFactors;
+
+	return columns;
+}
+
+//=============================================================================
+// Class:			DataFile
 // Function:		ExtractData
 //
 // Description:		Parses the file and reads data into vectors.  Only extracts
@@ -694,55 +753,307 @@ bool DataFile::ExtractData(std::ifstream &file, const wxArrayInt &choices,
 	std::vector<std::vector<double>>& rawData, std::vector<double> &factors,
 	wxString &errorString) const
 {
-	std::string nextLine;
-	wxArrayString parsed;
-	unsigned int i, curveCount(choices.size() + 1);
+	const std::vector<unsigned int> columns(SelectColumns(choices, factors));
+
+	// Read large blocks instead of the entire file to limit the amount of memory required
+	size_t blockSize(64 * 1024 * 1024);
+	const auto start(file.tellg());
+	file.seekg(0, std::ios::end);
+	const auto remaining(file.tellg() - start);
+	file.seekg(start);
+	if (remaining >= 0 && static_cast<unsigned long long>(remaining) < blockSize)
+		blockSize = static_cast<size_t>(remaining) + 1;// Extra byte so the end of the file is detected
+
+	std::vector<char> buffer;
+	size_t leftover(0);
 	unsigned int lineNumber(mHeaderLines);
-	std::vector<double> newFactors(choices.size() + 1, 1.0);
-	unsigned int timeSet(0);
-	while (std::getline(file, nextLine))
+	bool endOfFile(false);
+	while (!endOfFile)
 	{
-		++lineNumber;
-		parsed = ParseLineIntoColumns(nextLine, mDelimiter);
-		if (parsed.size() < curveCount)
+		buffer.resize(leftover + blockSize);
+		file.read(buffer.data() + leftover, blockSize);
+		const size_t size(leftover + static_cast<size_t>(file.gcount()));
+		endOfFile = !file;
+
+		// Only process complete lines; the rest is processed with the next block
+		size_t completeSize(size);
+		if (!endOfFile)
 		{
-			if (!file.eof())
-				wxMessageBox(_T("Terminating data extraction prior to reaching end-of-file."),
-					_T("Column Count Mismatch"), wxICON_WARNING);
-			return true;
+			while (completeSize > 0 && buffer[completeSize - 1] != '\n')
+				--completeSize;
 		}
 
-		unsigned int set(0);
-		for (i = 0; i < parsed.size(); ++i)
+		for (const auto& block : ParseBlock(buffer.data(), buffer.data() + completeSize, columns))
 		{
-			if (i == mTimeColumn || ArrayContainsValue(i, choices))// Always take the time column
-			{
-				const unsigned int arrayIndex(i == mTimeColumn ? 0 : i);
-				double tempDouble;
-				if (!StripQuotes(parsed[arrayIndex]).ToDouble(&tempDouble))
-				{
-					errorString.Printf("Failed to convert entry at row %i, column %i, to a number.",
-						lineNumber, i + 1);
-					return false;
-				}
+			for (std::vector<double>::size_type i = 0; i < columns.size(); ++i)
+				rawData[i].insert(rawData[i].end(), block.values[i].begin(), block.values[i].end());
+			lineNumber += block.lineCount;
 
-				if (i == mTimeColumn)
-					timeSet = set;
-				rawData[set].push_back(tempDouble);
-				newFactors[set] = factors[arrayIndex];// Update scales for cases where user didn't select a column
-				++set;
+			if (block.result == RowResult::NotANumber)
+			{
+				errorString.Printf("Failed to convert entry at row %u, column %u, to a number.",
+					lineNumber, block.badColumn + 1);
+				return false;
+			}
+			else if (block.result == RowResult::TooFewColumns)
+			{
+				if (!block.reachedEnd)
+					wxMessageBox(_T("Terminating data extraction prior to reaching end-of-file."),
+						_T("Column Count Mismatch"), wxICON_WARNING);
+				return true;
 			}
 		}
-	}
 
-	if (timeSet > 0)
-	{
-		std::swap(rawData[0], rawData[timeSet]);
-		std::swap(newFactors[0], newFactors[timeSet]);
+		leftover = size - completeSize;
+		std::copy(buffer.begin() + completeSize, buffer.begin() + size, buffer.begin());
 	}
-	factors = newFactors;
 
 	return true;
+}
+
+//=============================================================================
+// Class:			DataFile
+// Function:		ParseBlock
+//
+// Description:		Reads numbers from part of a file.  Uses multiple threads if
+//					there is enough text to make it worthwhile.
+//
+// Input Arguments:
+//		begin	= const char*, start of a line
+//		end		= const char*, end of a line (or of the file)
+//		columns	= const std::vector<unsigned int>&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		std::vector<ParsedLines>, in the same order as the text
+//
+//=============================================================================
+std::vector<DataFile::ParsedLines> DataFile::ParseBlock(const char* begin,
+	const char* end, const std::vector<unsigned int>& columns) const
+{
+	const size_t minimumSize(256 * 1024);// For each thread
+	size_t threadCount(std::min<size_t>(std::max(std::thread::hardware_concurrency(), 1U),
+		(end - begin) / minimumSize + 1));
+	if (!mIgnoreConsecutiveDelimiters)
+		threadCount = 1;// Requires ParseLineIntoColumns() for every line
+
+	std::vector<std::future<ParsedLines>> futures;
+	const char* partBegin(begin);
+	for (size_t i = 1; i < threadCount; ++i)
+	{
+		const char* partEnd(std::max(partBegin, begin + (end - begin) / threadCount * i));
+		partEnd = std::find(partEnd, end, '\n');
+		if (partEnd != end)
+			++partEnd;
+
+		futures.push_back(std::async(std::launch::async, [this, partBegin, partEnd, &columns]()
+		{
+			return ParseLines(partBegin, partEnd, columns);
+		}));
+		partBegin = partEnd;
+	}
+
+	ParsedLines last(ParseLines(partBegin, end, columns));// Use this thread, too
+	std::vector<ParsedLines> parts;
+	for (auto& future : futures)
+		parts.push_back(future.get());
+	parts.push_back(std::move(last));
+
+	return parts;
+}
+
+//=============================================================================
+// Class:			DataFile
+// Function:		ParseLines
+//
+// Description:		Reads numbers from the specified lines, until the end or until
+//					there is a line that can't be used.  This is called from multiple
+//					threads, so it must not show messages.
+//
+// Input Arguments:
+//		begin	= const char*, start of a line
+//		end		= const char*, end of a line (or of the file)
+//		columns	= const std::vector<unsigned int>&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		ParsedLines
+//
+//=============================================================================
+DataFile::ParsedLines DataFile::ParseLines(const char* begin, const char* end,
+	const std::vector<unsigned int>& columns) const
+{
+	ParsedLines lines;
+	lines.values.resize(columns.size());
+
+	// For each column in the file, the index of the value (or -1 if it isn't required)
+	std::vector<int> valueIndices(*std::max_element(columns.begin(), columns.end()) + 1, -1);
+	for (std::vector<unsigned int>::size_type i = 0; i < columns.size(); ++i)
+		valueIndices[columns[i]] = static_cast<int>(i);
+
+	// Only simple text can be read directly from the buffer
+	const wxUniChar delimiter(mDelimiter.length() == 1 ? mDelimiter[0] : wxUniChar(0));
+	const bool isSimple(mIgnoreConsecutiveDelimiters && delimiter.GetValue() != 0 && delimiter.IsAscii()
+		&& strcmp(std::localeconv()->decimal_point, ".") == 0);
+	const char delimiterCharacter(isSimple ? static_cast<char>(delimiter.GetValue()) : '\0');
+
+	std::vector<double> row(columns.size());
+	while (begin < end)
+	{
+		const void* newLine(std::memchr(begin, '\n', end - begin));
+		const char* lineEnd(newLine ? static_cast<const char*>(newLine) : end);
+		++lines.lineCount;
+
+		if (!isSimple || !ParseSimpleLine(begin, lineEnd, delimiterCharacter, valueIndices, row))
+		{
+			lines.result = ParseAnyLine(std::string(begin, lineEnd), columns, row, lines.badColumn);
+			if (lines.result != RowResult::OK)
+			{
+				lines.reachedEnd = !newLine;
+				break;
+			}
+		}
+
+		for (std::vector<double>::size_type i = 0; i < row.size(); ++i)
+			lines.values[i].push_back(row[i]);
+
+		if (!newLine)
+			break;
+		begin = lineEnd + 1;
+	}
+
+	return lines;
+}
+
+//=============================================================================
+// Class:			DataFile
+// Function:		ParseSimpleLine (static)
+//
+// Description:		Reads numbers directly from the text, without creating any
+//					strings.  Only handles plain numbers.  ParseAnyLine() must be
+//					used if this fails.
+//
+// Input Arguments:
+//		begin			= const char*
+//		end				= const char*
+//		delimiter		= const char&
+//		valueIndices	= const std::vector<int>&, for each column, the index
+//						  in row, or -1 to skip the column
+//
+// Output Arguments:
+//		row	= std::vector<double>&
+//
+// Return Value:
+//		bool, true if all values were read
+//
+//=============================================================================
+bool DataFile::ParseSimpleLine(const char* begin, const char* end, const char& delimiter,
+	const std::vector<int>& valueIndices, std::vector<double>& row)
+{
+	if (begin < end && *(end - 1) == '\r')
+		--end;
+
+	for (const auto& index : valueIndices)
+	{
+		while (begin < end && *begin == delimiter)// Consecutive delimiters are treated as one
+			++begin;
+		if (begin == end)
+			return false;
+
+		const char* columnEnd(std::find(begin, end, delimiter));
+		if (index >= 0 && !ParseNumber(begin, columnEnd, row[index]))
+			return false;
+		begin = columnEnd;
+	}
+
+	return true;
+}
+
+//=============================================================================
+// Class:			DataFile
+// Function:		ParseAnyLine
+//
+// Description:		Reads numbers from a line that may contain quotes, etc.
+//
+// Input Arguments:
+//		line	= const std::string&
+//		columns	= const std::vector<unsigned int>&
+//
+// Output Arguments:
+//		row			= std::vector<double>&
+//		badColumn	= unsigned int&, column that isn't a number
+//
+// Return Value:
+//		RowResult
+//
+//=============================================================================
+DataFile::RowResult DataFile::ParseAnyLine(const std::string& line,
+	const std::vector<unsigned int>& columns, std::vector<double>& row, unsigned int& badColumn) const
+{
+	const wxArrayString parsed(ParseLineIntoColumns(line, mDelimiter));
+	for (const auto& column : columns)
+	{
+		if (column >= parsed.size())
+			return RowResult::TooFewColumns;
+	}
+
+	for (std::vector<unsigned int>::size_type i = 0; i < columns.size(); ++i)
+	{
+		if (!StripQuotes(parsed[columns[i]]).ToDouble(&row[i]))
+		{
+			badColumn = columns[i];
+			return RowResult::NotANumber;
+		}
+	}
+
+	return RowResult::OK;
+}
+
+//=============================================================================
+// Class:			DataFile
+// Function:		ParseNumber (static)
+//
+// Description:		Converts text to a number.  This is much faster than
+//					wxString::ToDouble(), and gives the same results for plain numbers.
+//
+// Input Arguments:
+//		begin	= const char*
+//		end		= const char*
+//
+// Output Arguments:
+//		value	= double&
+//
+// Return Value:
+//		bool, true if all of the text was converted
+//
+//=============================================================================
+bool DataFile::ParseNumber(const char* begin, const char* end, double& value)
+{
+	while (begin < end && *begin == ' ')
+		++begin;
+	if (end - begin > 1 && *begin == '+' && (*(begin + 1) == '.' || (*(begin + 1) >= '0' && *(begin + 1) <= '9')))
+		++begin;
+
+#ifdef __cpp_lib_to_chars
+	const auto result(std::from_chars(begin, end, value));
+	return result.ec == std::errc() && result.ptr == end;
+#else// Older compilers (i.e. before GCC 11)
+	char text[64];
+	const size_t length(end - begin);
+	if (length == 0 || length >= sizeof(text))
+		return false;
+	std::memcpy(text, begin, length);
+	text[length] = '\0';
+
+	char* textEnd;
+	errno = 0;
+	value = std::strtod(text, &textEnd);
+	return errno == 0 && textEnd == text + length;
+#endif
 }
 
 //=============================================================================
@@ -802,6 +1113,7 @@ void DataFile::AssembleDatasets(
 		{
 			dataset = std::make_unique<Dataset2D>(rawData[0].size());
 			std::copy(rawData[0].begin(), rawData[0].end(), dataset->GetX().begin());
+			dataset->MultiplyXData(mScales[0]);
 		}
 		else
 			dataset = std::make_unique<Dataset2D>(*mData[0]);

@@ -165,7 +165,8 @@ protected:
 	/// \returns List of potential delimiters.
 	virtual wxArrayString CreateDelimiterList() const;
 
-	/// Pulls the specified channels from the file.
+	/// Pulls the specified channels from the file.  This must not apply the
+	/// scale factors to the data, because AssembleDatasets() does.
 	///
 	/// \param                   file Stream from which the data should be
 	///                          extracted.
@@ -335,12 +336,23 @@ protected:
 	/// \returns Adjusted index.
 	unsigned int AdjustForSkippedColumns(const unsigned int &selectionIndex) const;
 
-	/// Adjusts the index to account for the time column.
+	/// Checks if the user can select the specified column.
 	///
-	/// \param selectionIndex Index to adjust.
+	/// \param column Index of the column in the file.
 	///
-	/// \returns Adjusted index.
-	unsigned int AdjustForTimeColumn(const unsigned int &selectionIndex) const;
+	/// \returns True if the column contains numbers and isn't the time column.
+	bool IsPlottableColumn(const unsigned int& column) const;
+
+	/// Determines which columns are required from the file.
+	///
+	/// \param choices          List of channel indices to extract.
+	/// \param factors [in,out] List of scale factors for all descriptions.
+	///                         Factors for channels that are not required are
+	///                         removed.
+	///
+	/// \returns Index of the time column, followed by the selected columns.
+	std::vector<unsigned int> SelectColumns(const wxArrayInt& choices,
+		std::vector<double>& factors) const;
 
 	/// Removed leading and trailing quote pair from the string.
 	///
@@ -351,6 +363,33 @@ protected:
 
 private:
 	static wxChar GetNextTimeFormatDelimiter(const wxString& format);
+
+	enum class RowResult
+	{
+		OK,
+		TooFewColumns,
+		NotANumber
+	};
+
+	struct ParsedLines
+	{
+		std::vector<std::vector<double>> values;// One vector for each column that was read
+		unsigned int lineCount = 0;// Includes the line that couldn't be read
+
+		RowResult result = RowResult::OK;
+		unsigned int badColumn = 0;
+		bool reachedEnd = false;// True if the line that couldn't be read is the end of the file
+	};
+
+	std::vector<ParsedLines> ParseBlock(const char* begin, const char* end,
+		const std::vector<unsigned int>& columns) const;
+	ParsedLines ParseLines(const char* begin, const char* end,
+		const std::vector<unsigned int>& columns) const;
+	RowResult ParseAnyLine(const std::string& line, const std::vector<unsigned int>& columns,
+		std::vector<double>& row, unsigned int& badColumn) const;
+	static bool ParseSimpleLine(const char* begin, const char* end, const char& delimiter,
+		const std::vector<int>& valueIndices, std::vector<double>& row);
+	static bool ParseNumber(const char* begin, const char* end, double& value);
 };
 
 template<typename T>

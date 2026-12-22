@@ -61,12 +61,12 @@ private:
 	wxXmlNode* FollowNodePath(wxXmlNode *node, const wxString &path) const;
 
 	bool DataStringToVector(const wxString &data, std::vector<double> &dataVector,
-		const double &factor, wxString& errorString) const;
+		wxString& errorString) const;
 
-	bool ExtractXData(std::vector<std::vector<double>>& rawData, std::vector<double> &factors,
+	bool ExtractXData(std::vector<std::vector<double>>& rawData,
 		wxString& errorString) const;
 	bool ExtractYData(wxXmlNode *channel, std::vector<std::vector<double>>& rawData,
-		std::vector<double> &factors, const unsigned int &set, wxString& errorString) const;
+		const unsigned int &set, wxString& errorString) const;
 
 	friend std::unique_ptr<DataFile>
 		DataFile::Create<CustomXMLFile>(const wxString&);

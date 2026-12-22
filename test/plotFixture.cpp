@@ -79,13 +79,18 @@ protected:
 	}
 };
 
-PlotFixture::PlotFixture(const bool& withGrid)
+void DialogAnswers::Install()
 {
 	static DialogHook hook;
 	static bool registered(false);
 	if (!registered)
 		hook.Register();
 	registered = true;
+}
+
+PlotFixture::PlotFixture(const bool& withGrid)
+{
+	DialogAnswers::Install();
 	DialogAnswers::Reset();
 
 	frame = new wxFrame(nullptr, wxID_ANY, _T("LibPlot2D Tests"), wxPoint(40, 40), wxSize(1000, 750));

@@ -125,11 +125,12 @@ bool CustomFileFormat::ReadFormatTag(wxXmlNode &formatNode)
 	if (!extension.Cmp(_T("*")) && !mPathAndFileName.Mid(lastDot).CmpNoCase(extension))
 		return false;
 
+	mIsXML = formatNode.GetAttribute(_T("XML"), "FALSE").CmpNoCase("TRUE") == 0;// Required to read the channels
+
 	Identifier id;
 	if (!ProcessFormatChildren(formatNode.GetChildren(), id))
 		return false;
 
-	mIsXML = formatNode.GetAttribute(_T("XML"), "FALSE").CmpNoCase("TRUE") == 0;
 	if (IsFormat(mPathAndFileName, id))
 	{
 		mDelimiter = formatNode.GetAttribute(_T("DELIMITER"), wxEmptyString);

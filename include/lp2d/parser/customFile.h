@@ -64,15 +64,13 @@ private:
 		std::vector<std::vector<double>>& rawData,
 		std::vector<double> &factors, wxString &errorString) const;
 	bool ExtractAsynchronousData(double &timeZero,
-		const wxArrayString &parsedLine,
-		std::vector<std::vector<double>>& rawData,
-		std::vector<double> &factors, const wxArrayInt &choices,
-		wxString &errorString) const;
+		const wxArrayString &parsedLine, const std::vector<unsigned int>& columns,
+		std::vector<std::vector<double>>& rawData, wxString &errorString) const;
 	bool ExtractSynchronousData(double &timeZero,
-		const wxArrayString &parsedLine,
-		std::vector<std::vector<double>>& rawData,
-		std::vector<double> &factors, const wxArrayInt &choices,
-		wxString &errorString) const;
+		const wxArrayString &parsedLine, const std::vector<unsigned int>& columns,
+		std::vector<std::vector<double>>& rawData, wxString &errorString) const;
+	bool ExtractTime(double& timeZero, const wxString& text, double& time,
+		wxString& errorString) const;
 	void AssembleAsynchronousDatasets(
 		const std::vector<std::vector<double>>& rawData);
 
