@@ -505,6 +505,38 @@ Text::BoundingBox Text::GetBoundingBox(const std::string& s)
 
 //=============================================================================
 // Class:			Text
+// Function:		GetWidth
+//
+// Description:		Computes the width of the specified string without using
+//					OpenGL.
+//
+// Input Arguments:
+//		s	= const std::string&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		double
+//
+//=============================================================================
+double Text::GetWidth(const std::string& s) const
+{
+	if (!mFace)
+		return 0.0;
+
+	long width(0);
+	for (const auto& c : s)
+	{
+		if (FT_Load_Char(mFace, static_cast<unsigned char>(c), FT_LOAD_DEFAULT) == 0)
+			width += mFace->glyph->advance.x >> 6;
+	}
+
+	return width * mScale;
+}
+
+//=============================================================================
+// Class:			Text
 // Function:		DoInternalInitialization
 //
 // Description:		Performs necessary static-state initialization.

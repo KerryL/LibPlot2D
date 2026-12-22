@@ -711,6 +711,27 @@ double Axis::GetPrecisionLimitedMaximum() const
 
 //=============================================================================
 // Class:			Axis
+// Function:		GetMaximumLabelWidth
+//
+// Description:		Gets the width of the label at the maximum end of the axis.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		double
+//
+//=============================================================================
+double Axis::GetMaximumLabelWidth() const
+{
+	return mValueText.GetWidth(wxString::Format("%0.*f", GetPrecision(), mMaximum).ToStdString());
+}
+
+//=============================================================================
+// Class:			Axis
 // Function:		GetPrecision
 //
 // Description:		Determines appropriate precision to use for axis resolution.

@@ -123,6 +123,14 @@ public:
 	/// \returns The bounding box for the string.
 	BoundingBox GetBoundingBox(const std::string& s);
 
+	/// Computes the width of the specified string.  Unlike GetBoundingBox(),
+	/// this does not use OpenGL, so it can be called at any time.
+	///
+	/// \param s String to measure.
+	///
+	/// \returns The width of the string.
+	double GetWidth(const std::string& s) const;
+
 	/// Checks to see if this object is ready to render.
 	/// \returns True if this object was successfully initialized and is ready
 	///          to render.

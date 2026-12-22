@@ -27,6 +27,8 @@
 #include "lp2d/utilities/fontFinder.h"
 
 // Standard C++ headers
+#include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace LibPlot2D
@@ -198,7 +200,13 @@ void PlotObject::InitializeFonts()
 //=============================================================================
 void PlotObject::Update()
 {
+	const int previousRightMargin(mAxisRight->GetOffsetFromWindowEdge());
+
 	FormatPlot();
+	if (UpdateRightLabelMargin())
+		FormatPlot();// Formatting depends on the size of the plot area
+
+	mRenderer.ShiftLegendWithRightMargin(static_cast<int>(mAxisRight->GetOffsetFromWindowEdge()) - previousRightMargin);
 
 	mRenderer.UpdateCursors();
 	mGuiInterface.UpdateCursorValues(
@@ -691,6 +699,44 @@ void PlotObject::UpdateAxesOffsets()
 		mAxisRight->SetTickStyle(Axis::TickStyle::NoTicks);
 		mAxisRight->SetOffsetFromWindowEdge(mRenderer.ScalePixels(mVerticalOffsetWithoutScale));
 	}
+
+	mAxisRight->SetOffsetFromWindowEdge(std::max(mAxisRight->GetOffsetFromWindowEdge(), mRightLabelMargin));
+}
+
+//=============================================================================
+// Class:			PlotObject
+// Function:		UpdateRightLabelMargin
+//
+// Description:		Determines how much space is required to the right of the
+//					plot to avoid cutting off the last x-axis tick label, which
+//					is centered on the right axis.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		bool, true if the required space changed
+//
+//=============================================================================
+bool PlotObject::UpdateRightLabelMargin()
+{
+	// Use coarse steps to keep the plot area from changing size with every minor
+	// change to the label, and don't let labels take over a small window
+	const unsigned int step(mRenderer.ScalePixels(10));
+	const unsigned int maximum(std::max(mRenderer.GetSize().GetWidth(), 0) / 4);
+	const double padding(mRenderer.ScalePixels(3));
+	const double required(0.5 * mAxisBottom->GetMaximumLabelWidth() + padding);
+	const unsigned int margin(std::min(static_cast<unsigned int>(ceil(required / step)) * step, maximum));
+	if (margin == mRightLabelMargin)
+		return false;
+
+	const unsigned int previousOffset(mAxisRight->GetOffsetFromWindowEdge());
+	mRightLabelMargin = margin;
+	UpdateAxesOffsets();
+	return mAxisRight->GetOffsetFromWindowEdge() != previousOffset;
 }
 
 //=============================================================================

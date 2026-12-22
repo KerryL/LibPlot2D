@@ -206,6 +206,13 @@ public:
 	/// \param entries Information about how to list the legend entries.
 	void UpdateLegend(const std::vector<Legend::LegendEntryInfo> &entries);
 
+	/// Moves the legend to follow a change to the right margin.  Has no effect
+	/// unless the legend is positioned relative to the right side of the window.
+	///
+	/// \param change Increase in the distance between the right axis and the
+	///               edge of the window.
+	void ShiftLegendWithRightMargin(const int& change);
+
 	/// Updates the plot and requests a repaint.  The repaint is performed when
 	/// pending events are processed, so several updates result in one render.
 	/// Call wxWindow::Update() afterward if an immediate repaint is required.

@@ -1927,6 +1927,38 @@ void PlotRenderer::OnLeftButtonUpEvent(wxMouseEvent& event)
 
 //=============================================================================
 // Class:			PlotRenderer
+// Function:		ShiftLegendWithRightMargin
+//
+// Description:		Moves the legend to follow a change to the right margin.
+//
+// Input Arguments:
+//		change	= const int&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotRenderer::ShiftLegendWithRightMargin(const int& change)
+{
+	if (!mLegend || change == 0)
+		return;
+
+	const auto windowReference(mLegend->GetWindowReference());
+	if (windowReference != Legend::PositionReference::BottomRight &&
+		windowReference != Legend::PositionReference::MiddleRight &&
+		windowReference != Legend::PositionReference::TopRight)
+		return;
+
+	double x, y;
+	mLegend->GetPosition(mLegend->GetLegendReference(), windowReference, x, y);
+	mLegend->SetPosition(x + change, y);
+}
+
+//=============================================================================
+// Class:			PlotRenderer
 // Function:		UpdateLegendAnchor
 //
 // Description:		Updates the anchor depending on mLegend position.

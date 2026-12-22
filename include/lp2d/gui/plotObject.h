@@ -249,6 +249,9 @@ private:
 	bool mLeftUsed;
 	bool mRightUsed = false;
 
+	// Space to the right of the plot required for the last x-axis tick label
+	unsigned int mRightLabelMargin = 0;// [pixels]
+
 	double mXMajorResolution;
 	double mYLeftMajorResolution;
 	double mYRightMajorResolution;
@@ -283,6 +286,7 @@ private:
 	void FormatLeftBasics(const Axis::TickStyle &tickStyle);
 	void FormatRightBasics(const Axis::TickStyle &tickStyle);
 	void UpdateAxesOffsets();
+	bool UpdateRightLabelMargin();
 	void SetAxesColor(const Color &color);
 	void FormatTitle();
 

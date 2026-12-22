@@ -129,6 +129,10 @@ public:
 	/// \returns The maximum axis value to display precision.
 	double GetPrecisionLimitedMaximum() const;
 
+	/// Gets the width of the label at the maximum end of the axis.
+	/// \returns The width of the last tick label in pixels.
+	double GetMaximumLabelWidth() const;
+
 	/// @}
 
 	/// \name Configuration polling methods
