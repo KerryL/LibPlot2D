@@ -153,6 +153,7 @@ private:
 
 	static FT_Library mFt;
 	static unsigned int mFtReferenceCount;
+	static const int mLoadFlags;
 
 	FT_Face mFace = nullptr;
 	Color mColor = Color::ColorBlack;
@@ -166,15 +167,28 @@ private:
 
 	std::string mText;
 
+	// Each glyph is rendered at several horizontal positions within a pixel.  This
+	// allows characters to be evenly spaced while always being drawn without any
+	// interpolation, which would make the text appear jagged or blurry.
+	static constexpr int mSubPixelCount = 4;
+
 	struct Glyph
 	{
+		// Dimensions differ slightly depending on the position within a pixel
+		struct Image
+		{
+			int xSize;
+			int ySize;
+			int xBearing;
+			int yBearing;
+		};
+
 		unsigned int index;
-		int xSize;
-		int ySize;
-		int xBearing;
-		int yBearing;
-		unsigned int advance;
+		Image images[mSubPixelCount];
+		double advance;
 	};
+
+	double GetAdvance(const char& c) const;
 
 	std::map<char, Glyph> mGlyphs;
 	unsigned int mTextureId = std::numeric_limits<unsigned int>::max();

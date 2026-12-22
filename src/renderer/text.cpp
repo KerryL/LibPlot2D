@@ -14,6 +14,8 @@
 // Standard C++ headers
 #include <cassert>
 #include <algorithm>
+#include <cmath>
+#include <vector>
 
 // GLEW headers
 #include <GL/glew.h>
@@ -24,6 +26,7 @@
 
 // Freetype headers
 #include FT_MODULE_H
+#include FT_OUTLINE_H
 
 namespace LibPlot2D
 {
@@ -48,6 +51,9 @@ GLint Text::mVertexLocation;
 GLint Text::mIndexLocation;
 FT_Library Text::mFt;
 unsigned int Text::mFtReferenceCount(0);
+
+// Adjusts shapes to align with rows of pixels but leaves horizontal spacing alone
+const int Text::mLoadFlags(FT_LOAD_NO_BITMAP | FT_LOAD_TARGET_LIGHT);
 
 const std::string Text::mTextColorName("textColor");
 const std::string Text::mVertexName("vertex");
@@ -269,7 +275,9 @@ void Text::SetSize(const double& height)
 void Text::SetSize(const double& width, const double& height)
 {
 	assert(!mGlyphsGenerated);
-	FT_Set_Pixel_Sizes(mFace, width, height);
+
+	// Units are 1/64th of a point; at 72 dpi one point is one pixel
+	FT_Set_Char_Size(mFace, std::lround(width * 64.0), std::lround(height * 64.0), 72, 72);
 }
 
 //=============================================================================
@@ -293,32 +301,74 @@ bool Text::GenerateGlyphs()
 	assert(!RenderWindow::GLHasError());
 	assert(!mGlyphsGenerated);// Doing this twice could leak memory via OpenGL
 
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	Glyph g;
-	GLubyte c;
-
-	mMaxXSize = 0;
-	mMaxYSize = 0;
-
 	if (FT_Select_Charmap(mFace, FT_ENCODING_UNICODE))
 		return false;
 
-	// First loop determines max required image size
+	// First loop renders the glyphs and determines max required image size
 	const unsigned int glyphCount(128);
-	for (c = 0; c < glyphCount; ++c)
+	std::vector<std::vector<GLubyte>> bitmaps(glyphCount * mSubPixelCount);
+	mMaxXSize = 0;
+	mMaxYSize = 0;
+	for (unsigned int c = 0; c < glyphCount; ++c)
 	{
-		if (FT_Load_Char(mFace, c, FT_LOAD_RENDER))
-			return false;
+		Glyph g;
+		g.index = c;
+		for (int i = 0; i < mSubPixelCount; ++i)
+		{
+			if (FT_Load_Char(mFace, c, mLoadFlags))
+				return false;
 
-		mMaxXSize = std::max(mMaxXSize, mFace->glyph->bitmap.width);
-		mMaxYSize = std::max(mMaxYSize, mFace->glyph->bitmap.rows);
+			const FT_GlyphSlot slot(mFace->glyph);
+			g.advance = slot->linearHoriAdvance / 65536.0;// Not rounded to nearest pixel
+			if (slot->format == FT_GLYPH_FORMAT_OUTLINE)
+				FT_Outline_Translate(&slot->outline, i * 64 / mSubPixelCount, 0);// 64 units per pixel
+			if (FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL))
+				return false;
+
+			const FT_Bitmap& bitmap(slot->bitmap);
+			auto& image(g.images[i]);
+			image.xSize = bitmap.width;
+			image.ySize = bitmap.rows;
+			image.xBearing = slot->bitmap_left;
+			image.yBearing = slot->bitmap_top;
+
+			auto& pixels(bitmaps[c * mSubPixelCount + i]);
+			for (int row = 0; row < image.ySize; ++row)
+				pixels.insert(pixels.end(), bitmap.buffer + row * bitmap.pitch,
+					bitmap.buffer + row * bitmap.pitch + image.xSize);
+
+			mMaxXSize = std::max(mMaxXSize, bitmap.width);
+			mMaxYSize = std::max(mMaxYSize, bitmap.rows);
+		}
+
+		mGlyphs.insert(std::make_pair(static_cast<char>(c), g));
+	}
+
+	// Leave an empty border so neighboring images can't affect each other
+	++mMaxXSize;
+	++mMaxYSize;
+
+	// Second loop arranges the images with one layer for each character
+	const unsigned int layerWidth(mMaxXSize * mSubPixelCount);
+	std::vector<GLubyte> texture(layerWidth * mMaxYSize * glyphCount, 0);
+	for (unsigned int c = 0; c < glyphCount; ++c)
+	{
+		for (int i = 0; i < mSubPixelCount; ++i)
+		{
+			const auto& image(mGlyphs[static_cast<char>(c)].images[i]);
+			const auto& pixels(bitmaps[c * mSubPixelCount + i]);
+			for (int row = 0; row < image.ySize; ++row)
+				std::copy_n(pixels.begin() + row * image.xSize, image.xSize,
+					texture.begin() + (c * mMaxYSize + row) * layerWidth + i * mMaxXSize);
+		}
 	}
 
 	glGenTextures(1, &mTextureId);
 	glBindTexture(GL_TEXTURE_2D_ARRAY, mTextureId);
 
-	glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RED, mMaxXSize, mMaxYSize, glyphCount,
-		0, GL_RED, GL_UNSIGNED_BYTE, nullptr);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RED, layerWidth, mMaxYSize, glyphCount,
+		0, GL_RED, GL_UNSIGNED_BYTE, texture.data());
 
 	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -327,36 +377,42 @@ bool Text::GenerateGlyphs()
 	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BASE_LEVEL, 0);
 	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 0);
 
-	// Second loop actually builds and stores the textures
-	for (c = 0; c < glyphCount; ++c)
-	{
-		if (FT_Load_Char(mFace, c, FT_LOAD_RENDER))
-			return false;
-
-		int w, h, d;
-		glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_WIDTH, &w);
-		glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_HEIGHT, &h);
-		glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_DEPTH, &d);
-
-		glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, c,
-			mFace->glyph->bitmap.width, mFace->glyph->bitmap.rows, 1,
-			GL_RED, GL_UNSIGNED_BYTE, mFace->glyph->bitmap.buffer);// TODO:  Memory leak here
-
-		g.index = c;
-		g.xSize = mFace->glyph->bitmap.width;
-		g.ySize = mFace->glyph->bitmap.rows;
-		g.xBearing = mFace->glyph->bitmap_left;
-		g.yBearing = mFace->glyph->bitmap_top;
-		g.advance = mFace->glyph->advance.x;
-
-		mGlyphs.insert(std::make_pair(c, g));
-	}
-
 	glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 	mGlyphsGenerated = true;
 
 	assert(!RenderWindow::GLHasError());
 	return true;
+}
+
+//=============================================================================
+// Class:			Text
+// Function:		GetAdvance
+//
+// Description:		Gets the distance from the start of the specified character
+//					to the start of the next one.  Does not use OpenGL.
+//
+// Input Arguments:
+//		c	= const char&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		double
+//
+//=============================================================================
+double Text::GetAdvance(const char& c) const
+{
+	const auto glyph(mGlyphs.find(c));
+	if (glyph != mGlyphs.end())
+		return glyph->second.advance * mScale;
+
+	// Only ASCII characters are supported
+	if (mGlyphsGenerated || !mFace || static_cast<unsigned char>(c) > 127
+		|| FT_Load_Char(mFace, c, mLoadFlags))
+		return 0.0;
+
+	return mFace->glyph->linearHoriAdvance / 65536.0 * mScale;
 }
 
 //=============================================================================
@@ -487,16 +543,12 @@ Text::BoundingBox Text::GetBoundingBox(const std::string& s)
 		if (glyphIt == mGlyphs.end())
 			continue;
 
-		Glyph g = glyphIt->second;
-
-		//b.xLeft += 0;
-		b.xRight += g.advance >> 6;
-		b.yUp = std::max(b.yUp, g.yBearing);
-		b.yDown = std::min(b.yDown, g.yBearing - g.ySize);
+		const auto& image(glyphIt->second.images[0]);
+		b.yUp = std::max(b.yUp, image.yBearing);
+		b.yDown = std::min(b.yDown, image.yBearing - image.ySize);
 	}
 
-	b.xLeft *= mScale;
-	b.xRight *= mScale;
+	b.xRight = static_cast<int>(std::lround(GetWidth(s)));
 	b.yUp *= mScale;
 	b.yDown *= mScale;
 
@@ -522,17 +574,11 @@ Text::BoundingBox Text::GetBoundingBox(const std::string& s)
 //=============================================================================
 double Text::GetWidth(const std::string& s) const
 {
-	if (!mFace)
-		return 0.0;
-
-	long width(0);
+	double width(0.0);
 	for (const auto& c : s)
-	{
-		if (FT_Load_Char(mFace, static_cast<unsigned char>(c), FT_LOAD_DEFAULT) == 0)
-			width += mFace->glyph->advance.x >> 6;
-	}
+		width += GetAdvance(c);
 
-	return width * mScale;
+	return width;
 }
 
 //=============================================================================
@@ -724,13 +770,31 @@ Primitive::BufferInfo Text::BuildLocalText()
 	unsigned int i(0), texI(0);
 	for (const auto &c : mText)
 	{
-		Glyph g = mGlyphs[c];
+		const Glyph& g(mGlyphs[c]);
 
-		GLfloat xpos = xStart + g.xBearing * mScale;
-		GLfloat ypos = mY - (g.ySize - g.yBearing) * mScale;
+		// Align each image with the pixels of the window, then choose the image
+		// which accounts for the remaining fraction of a pixel
+		double x(xStart);
+		double y(mY);
+		int subPixel(0);
+		if (mScale == 1.0)
+		{
+			const double position(floor(xStart * mSubPixelCount + 0.5));
+			x = floor(position / mSubPixelCount);
+			y = floor(mY + 0.5);
+			subPixel = static_cast<int>(position - x * mSubPixelCount);
+		}
 
-		GLfloat w = g.xSize * mScale;
-		GLfloat h = g.ySize * mScale;
+		const auto& image(g.images[subPixel]);
+		const GLfloat xpos = x + image.xBearing * mScale;
+		const GLfloat ypos = y - (image.ySize - image.yBearing) * mScale;
+
+		const GLfloat w = image.xSize * mScale;
+		const GLfloat h = image.ySize * mScale;
+
+		const float texLeft(static_cast<float>(subPixel) / mSubPixelCount);
+		const float texRight(texLeft + static_cast<float>(image.xSize) / (mMaxXSize * mSubPixelCount));
+		const float texBottom(static_cast<float>(image.ySize) / mMaxYSize);
 
 		bufferInfo.indexBuffer[texI++] = g.index;
 		bufferInfo.indexBuffer[texI++] = g.index;
@@ -741,35 +805,35 @@ Primitive::BufferInfo Text::BuildLocalText()
 
 		bufferInfo.vertexBuffer[i++] = xpos;
 		bufferInfo.vertexBuffer[i++] = ypos;
-		bufferInfo.vertexBuffer[i++] = 0.0;
-		bufferInfo.vertexBuffer[i++] = float(g.ySize) / float(mMaxYSize);
+		bufferInfo.vertexBuffer[i++] = texLeft;
+		bufferInfo.vertexBuffer[i++] = texBottom;
 
 		bufferInfo.vertexBuffer[i++] = xpos;
 		bufferInfo.vertexBuffer[i++] = ypos + h;
-		bufferInfo.vertexBuffer[i++] = 0.0;
-		bufferInfo.vertexBuffer[i++] = 0.0;
-
-		bufferInfo.vertexBuffer[i++] = xpos + w;
-		bufferInfo.vertexBuffer[i++] = ypos + h;
-		bufferInfo.vertexBuffer[i++] = float(g.xSize) / float(mMaxXSize);
+		bufferInfo.vertexBuffer[i++] = texLeft;
 		bufferInfo.vertexBuffer[i++] = 0.0;
 
 		bufferInfo.vertexBuffer[i++] = xpos + w;
 		bufferInfo.vertexBuffer[i++] = ypos + h;
-		bufferInfo.vertexBuffer[i++] = float(g.xSize) / float(mMaxXSize);
+		bufferInfo.vertexBuffer[i++] = texRight;
+		bufferInfo.vertexBuffer[i++] = 0.0;
+
+		bufferInfo.vertexBuffer[i++] = xpos + w;
+		bufferInfo.vertexBuffer[i++] = ypos + h;
+		bufferInfo.vertexBuffer[i++] = texRight;
 		bufferInfo.vertexBuffer[i++] = 0.0;
 
 		bufferInfo.vertexBuffer[i++] = xpos + w;
 		bufferInfo.vertexBuffer[i++] = ypos;
-		bufferInfo.vertexBuffer[i++] = float(g.xSize) / float(mMaxXSize);
-		bufferInfo.vertexBuffer[i++] = float(g.ySize) / float(mMaxYSize);
+		bufferInfo.vertexBuffer[i++] = texRight;
+		bufferInfo.vertexBuffer[i++] = texBottom;
 
 		bufferInfo.vertexBuffer[i++] = xpos;
 		bufferInfo.vertexBuffer[i++] = ypos;
-		bufferInfo.vertexBuffer[i++] = 0.0;
-		bufferInfo.vertexBuffer[i++] = float(g.ySize) / float(mMaxYSize);
+		bufferInfo.vertexBuffer[i++] = texLeft;
+		bufferInfo.vertexBuffer[i++] = texBottom;
 
-		xStart += (g.advance >> 6) * mScale;// Bitshift by 6 to get value in pixels (2^6 = 64)
+		xStart += g.advance * mScale;
     }
 
 	return bufferInfo;
