@@ -63,7 +63,7 @@ const std::string RenderWindow::mProjectionName("projectionMatrix");
 const std::string RenderWindow::mPositionName("position");
 const std::string RenderWindow::mColorName("color");
 
-const double RenderWindow::mExactPixelShift(0.375);
+const double RenderWindow::mExactPixelShift(0.5);
 std::mutex RenderWindow::renderMutex;
 
 //=============================================================================
@@ -2171,6 +2171,31 @@ double RenderWindow::GetThinLineWidth() const
 void RenderWindow::ShiftForExactPixelization()
 {
 	ShiftForExactPixelization(mModelviewMatrix);
+}
+
+//=============================================================================
+// Class:			RenderWindow
+// Function:		AlignToPixels
+//
+// Description:		Finds the position nearest to the specified position for
+//					which a horizontal or vertical line completely covers the
+//					pixels it touches.  Moves the line by at most half a pixel.
+//
+// Input Arguments:
+//		position	= const double&
+//		lineWidth	= const double&, must be a whole number of pixels
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		double
+//
+//=============================================================================
+double RenderWindow::AlignToPixels(const double& position, const double& lineWidth)
+{
+	const double edgeOffset(mExactPixelShift - 0.5 * lineWidth);
+	return floor(position + edgeOffset + 0.5) - edgeOffset;
 }
 
 //=============================================================================

@@ -284,18 +284,47 @@ void Axis::ComputeGridAndTickCounts(unsigned int &tickCount, unsigned int *gridC
 //=============================================================================
 void Axis::DrawMainAxis(const int &mainAxisLocation)
 {
+	// Extend the ends by half of the line width to fill in the corners
+	const double extension(0.5 * mRenderWindow.GetThinLineWidth());
+	const double location(AlignToPixels(mainAxisLocation));
+	const double start(AlignToPixels(mMinAxis->GetOffsetFromWindowEdge()) - extension);
+
 	if (IsHorizontal())
 	{
-		mAxisPoints.push_back(std::make_pair(mMinAxis->GetOffsetFromWindowEdge(), mainAxisLocation));
-		mAxisPoints.push_back(std::make_pair(mRenderWindow.GetSize().GetWidth()
-			- mMaxAxis->GetOffsetFromWindowEdge(), mainAxisLocation));
+		const double end(AlignToPixels(static_cast<double>(mRenderWindow.GetSize().GetWidth())
+			- mMaxAxis->GetOffsetFromWindowEdge()) + extension);
+		mAxisPoints.push_back(std::make_pair(start, location));
+		mAxisPoints.push_back(std::make_pair(end, location));
 	}
 	else
 	{
-		mAxisPoints.push_back(std::make_pair(mainAxisLocation, mMinAxis->GetOffsetFromWindowEdge()));
-		mAxisPoints.push_back(std::make_pair(mainAxisLocation, mRenderWindow.GetSize().GetHeight() -
-			mMaxAxis->GetOffsetFromWindowEdge()));
+		const double end(AlignToPixels(static_cast<double>(mRenderWindow.GetSize().GetHeight())
+			- mMaxAxis->GetOffsetFromWindowEdge()) + extension);
+		mAxisPoints.push_back(std::make_pair(location, start));
+		mAxisPoints.push_back(std::make_pair(location, end));
 	}
+}
+
+//=============================================================================
+// Class:			Axis
+// Function:		AlignToPixels
+//
+// Description:		Aligns the center of a grid or axis line with the pixels of
+//					the window.
+//
+// Input Arguments:
+//		position	= const double&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		double
+//
+//=============================================================================
+double Axis::AlignToPixels(const double& position) const
+{
+	return RenderWindow::AlignToPixels(position, mRenderWindow.GetThinLineWidth());
 }
 
 //=============================================================================
@@ -367,6 +396,7 @@ void Axis::DrawHorizontalGrid(const unsigned int &count)
 			location >= mRenderWindow.GetSize().GetWidth() - mMaxAxis->GetOffsetFromWindowEdge())
 			continue;
 
+		location = AlignToPixels(location);
 		mGridPoints.push_back(std::make_pair(location, static_cast<double>(mOffsetFromWindowEdge)));
 		mGridPoints.push_back(std::make_pair(location,
 			static_cast<double>(mRenderWindow.GetSize().GetHeight() - mOppositeAxis->GetOffsetFromWindowEdge())));
@@ -404,6 +434,7 @@ void Axis::DrawHorizontalTicks(const unsigned int &count, const int &mainAxisLoc
 			location >= mRenderWindow.GetSize().GetWidth() - mMaxAxis->GetOffsetFromWindowEdge())
 			continue;
 
+		location = AlignToPixels(location);
 		mAxisPoints.push_back(std::make_pair(location, static_cast<double>(mainAxisLocation - tickSize * outsideTick * sign)));
 		mAxisPoints.push_back(std::make_pair(location, static_cast<double>(mainAxisLocation + tickSize * insideTick * sign)));
 	}
@@ -440,6 +471,7 @@ void Axis::DrawVerticalGrid(const unsigned int &count)
 			location >= mRenderWindow.GetSize().GetHeight() - mMaxAxis->GetOffsetFromWindowEdge())
 			continue;
 
+		location = AlignToPixels(location);
 		mGridPoints.push_back(std::make_pair(static_cast<double>(mOffsetFromWindowEdge), location));
 		mGridPoints.push_back(std::make_pair(static_cast<double>(mRenderWindow.GetSize().GetWidth()
 			- mOppositeAxis->GetOffsetFromWindowEdge()), location));
@@ -477,6 +509,7 @@ void Axis::DrawVerticalTicks(const unsigned int &count, const int &mainAxisLocat
 			location >= mRenderWindow.GetSize().GetHeight() - mMaxAxis->GetOffsetFromWindowEdge())
 			continue;
 
+		location = AlignToPixels(location);
 		mAxisPoints.push_back(std::make_pair(static_cast<double>(mainAxisLocation - tickSize * outsideTick * sign), location));
 		mAxisPoints.push_back(std::make_pair(static_cast<double>(mainAxisLocation + tickSize * insideTick * sign), location));
 	}
@@ -551,7 +584,7 @@ void Axis::DrawAxisLabel()
 	const double edgeOffset(GetAxisLabelTranslation(fontOffsetFromWindowEdge,
 		boundingBox.yUp));
 
-	boundingBox = mLabelText.GetBoundingBox(mLabel.ToStdString());
+	boundingBox = mLabelText.GetBoundingBox(mLabel.utf8_str().data());
 	const double textWidth = boundingBox.xRight - boundingBox.xLeft;
 	const double plotOffset = static_cast<double>(mMinAxis->GetOffsetFromWindowEdge())
 		- static_cast<double>(mMaxAxis->GetOffsetFromWindowEdge());
@@ -566,7 +599,7 @@ void Axis::DrawAxisLabel()
 			- textWidth + plotOffset), -edgeOffset);
 	}
 
-	mLabelText.SetText(mLabel.ToStdString());
+	mLabelText.SetText(mLabel.utf8_str().data());
 }
 
 //=============================================================================

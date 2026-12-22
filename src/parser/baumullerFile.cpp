@@ -147,7 +147,7 @@ bool BaumullerFile::ConstructNames(std::string &nextLine, std::ifstream &file,
 
 		return true;
 	}
-	previousLines.Add(nextLine);
+	previousLines.Add(DecodeText(nextLine));
 
 	return false;
 }

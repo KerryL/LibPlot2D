@@ -27,6 +27,7 @@
 // Standard C++ headers
 #include <string>
 #include <map>
+#include <vector>
 #include <limits>
 
 namespace LibPlot2D
@@ -91,12 +92,13 @@ public:
 
 	/// Sets the string to render.
 	///
-	/// \param text String to render.
+	/// \param text String to render, encoded as UTF-8.
 	inline void SetText(const std::string& text) { mText = text; }
 
-	/// Appends text to the existing string contents.
+	/// Adds a string to be rendered at the current position the next time
+	/// BuildText() is called.
 	///
-	/// \param text Strint to append.
+	/// \param text String to append, encoded as UTF-8.
 	void AppendText(const std::string& text);
 
 	/// Builds a buffer for rendering the associated glyphs.
@@ -134,7 +136,7 @@ public:
 	/// Checks to see if this object is ready to render.
 	/// \returns True if this object was successfully initialized and is ready
 	///          to render.
-	bool IsOK() const { return mIsOK && (mGlyphsGenerated || mFace); }
+	bool IsOK() const { return mIsOK && (mInitialized || mFace); }
 
 	EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
@@ -158,12 +160,12 @@ private:
 	FT_Face mFace = nullptr;
 	Color mColor = Color::ColorBlack;
 
-	double mX;
-	double mY;
+	double mX = 0.0;
+	double mY = 0.0;
 	double mScale = 1.0;
 
-	unsigned int mMaxXSize;
-	unsigned int mMaxYSize;
+	unsigned int mMaxXSize = 0;
+	unsigned int mMaxYSize = 0;
 
 	std::string mText;
 
@@ -177,28 +179,36 @@ private:
 		// Dimensions differ slightly depending on the position within a pixel
 		struct Image
 		{
-			int xSize;
-			int ySize;
-			int xBearing;
-			int yBearing;
+			int xSize = 0;
+			int ySize = 0;
+			int xBearing = 0;
+			int yBearing = 0;
 		};
 
-		unsigned int index;
+		unsigned int index = 0;
 		Image images[mSubPixelCount];
-		double advance;
+		double advance = 0.0;
 	};
 
-	double GetAdvance(const char& c) const;
+	// Every OpenGL 4 implementation supports at least this many texture layers
+	static constexpr unsigned int mMaxGlyphCount = 256;
 
-	std::map<char, Glyph> mGlyphs;
+	double GetAdvance(const char32_t& c) const;
+	const Glyph& GetGlyph(const char32_t& c);
+	static std::u32string DecodeUTF8(const std::string& s);
+
+	std::map<char32_t, Glyph> mGlyphs;
+	std::vector<std::vector<GLubyte>> mBitmaps;// mSubPixelCount images for each glyph
+	bool mTextureModified = false;
+	void UpdateTexture();
+
 	unsigned int mTextureId = std::numeric_limits<unsigned int>::max();
 
 	void DoInternalInitialization();
 	GLuint DoGLInitialization();
 	friend RenderWindow;
 
-	bool GenerateGlyphs();
-	bool mGlyphsGenerated = false;
+	bool mInitialized = false;
 
 	void Initialize();
 	void FreeFTResources();
@@ -206,9 +216,15 @@ private:
 
 	Eigen::Matrix4d mModelview;
 
-	std::vector<Primitive::BufferInfo> mBufferVector;
-	Primitive::BufferInfo AssembleBuffers();
-	Primitive::BufferInfo BuildLocalText();
+	struct PositionedText
+	{
+		std::u32string text;
+		double x;
+		double y;
+	};
+
+	std::vector<PositionedText> mPendingText;
+	void AddToBuffer(const PositionedText& text, Primitive::BufferInfo& bufferInfo);
 	void ConfigureVertexArray(Primitive::BufferInfo& bufferInfo) const;
 };
 

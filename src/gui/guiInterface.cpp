@@ -735,20 +735,20 @@ void GuiInterface::ExportData()
 			{
 				temp = mGenericXAxisLabel;
 				temp.Replace(",", ";");
-				outFile << temp << delimiter;
+				outFile << temp.utf8_str().data() << delimiter;
 			}
 			else
-				outFile << mGenericXAxisLabel << delimiter;
+				outFile << mGenericXAxisLabel.utf8_str().data() << delimiter;
 		}
 
 		if (delimiter.Cmp(",") == 0)
 		{
 			temp = mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Name));
 			temp.Replace(",", ";");
-			outFile << temp;
+			outFile << temp.utf8_str().data();
 		}
 		else
-			outFile << mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Name));
+			outFile << mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Name)).utf8_str().data();
 
 		if (i == mPlotList.GetCount())
 			outFile << '\n';

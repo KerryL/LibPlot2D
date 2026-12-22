@@ -125,7 +125,7 @@ const std::string Text::mFragmentShader(
 	"\n"
 	"void main()\n"
 	"{\n"
-	"    highp vec4 sampled = vec4(1.0, 1.0, 1.0, texture(text, vec3(texCoords, index)).r);\n"
+	"    highp vec4 sampled = vec4(1.0, 1.0, 1.0, texture(text, vec3(texCoords / textureSize(text, 0).xy, index)).r);\n"
 	"    color = vec4(textColor, 1.0) * sampled;\n"
 	"}\n"
 );
@@ -195,7 +195,7 @@ Text::~Text()
 //=============================================================================
 void Text::Initialize()
 {
-	assert(!mGlyphsGenerated);
+	assert(!mInitialized);
 	assert(mIsOK);
 
 	if (mFtReferenceCount == 0)
@@ -226,7 +226,7 @@ void Text::Initialize()
 //=============================================================================
 bool Text::SetFace(const std::string& fontFileName)
 {
-	assert(!mGlyphsGenerated);
+	assert(!mInitialized);
 	if (FT_New_Face(mFt, fontFileName.c_str(), 0, &mFace))
 		return false;
 
@@ -274,7 +274,7 @@ void Text::SetSize(const double& height)
 //=============================================================================
 void Text::SetSize(const double& width, const double& height)
 {
-	assert(!mGlyphsGenerated);
+	assert(!mInitialized);
 
 	// Units are 1/64th of a point; at 72 dpi one point is one pixel
 	FT_Set_Char_Size(mFace, std::lround(width * 64.0), std::lround(height * 64.0), 72, 72);
@@ -282,9 +282,75 @@ void Text::SetSize(const double& width, const double& height)
 
 //=============================================================================
 // Class:			Text
-// Function:		GenerateGlyphs
+// Function:		GetGlyph
 //
-// Description:		Generates the set of glyphs.
+// Description:		Gets the glyph for the specified character, rendering it the
+//					first time it is required.  Does not use OpenGL.
+//
+// Input Arguments:
+//		c	= const char32_t&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		const Glyph&
+//
+//=============================================================================
+const Text::Glyph& Text::GetGlyph(const char32_t& c)
+{
+	const auto existing(mGlyphs.find(c));
+	if (existing != mGlyphs.end())
+		return existing->second;
+
+	Glyph& g(mGlyphs[c]);// Remains empty if the character cannot be rendered
+	if (mBitmaps.size() >= mMaxGlyphCount * mSubPixelCount)
+		return g;
+
+	std::vector<std::vector<GLubyte>> bitmaps(mSubPixelCount);
+	Glyph rendered;
+	for (int i = 0; i < mSubPixelCount; ++i)
+	{
+		if (FT_Load_Char(mFace, c, mLoadFlags))
+			return g;
+
+		const FT_GlyphSlot slot(mFace->glyph);
+		rendered.advance = slot->linearHoriAdvance / 65536.0;// Not rounded to nearest pixel
+		if (slot->format == FT_GLYPH_FORMAT_OUTLINE)
+			FT_Outline_Translate(&slot->outline, i * 64 / mSubPixelCount, 0);// 64 units per pixel
+		if (FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL))
+			return g;
+
+		const FT_Bitmap& bitmap(slot->bitmap);
+		auto& image(rendered.images[i]);
+		image.xSize = bitmap.width;
+		image.ySize = bitmap.rows;
+		image.xBearing = slot->bitmap_left;
+		image.yBearing = slot->bitmap_top;
+
+		for (int row = 0; row < image.ySize; ++row)
+			bitmaps[i].insert(bitmaps[i].end(), bitmap.buffer + row * bitmap.pitch,
+				bitmap.buffer + row * bitmap.pitch + image.xSize);
+
+		// Leave an empty border so neighboring images can't affect each other
+		mMaxXSize = std::max(mMaxXSize, bitmap.width + 1);
+		mMaxYSize = std::max(mMaxYSize, bitmap.rows + 1);
+	}
+
+	rendered.index = mBitmaps.size() / mSubPixelCount;
+	mBitmaps.insert(mBitmaps.end(), bitmaps.begin(), bitmaps.end());
+	mTextureModified = true;
+
+	g = rendered;
+	return g;
+}
+
+//=============================================================================
+// Class:			Text
+// Function:		UpdateTexture
+//
+// Description:		Sends the glyph images to OpenGL, if any were added since
+//					the last call.  Each character is one layer of the texture.
 //
 // Input Arguments:
 //		None
@@ -293,81 +359,41 @@ void Text::SetSize(const double& width, const double& height)
 //		None
 //
 // Return Value:
-//		bool, true for success, false otherwise
+//		None
 //
 //=============================================================================
-bool Text::GenerateGlyphs()
+void Text::UpdateTexture()
 {
+	if (!mTextureModified)
+		return;
+
 	assert(!RenderWindow::GLHasError());
-	assert(!mGlyphsGenerated);// Doing this twice could leak memory via OpenGL
 
-	if (FT_Select_Charmap(mFace, FT_ENCODING_UNICODE))
-		return false;
-
-	// First loop renders the glyphs and determines max required image size
-	const unsigned int glyphCount(128);
-	std::vector<std::vector<GLubyte>> bitmaps(glyphCount * mSubPixelCount);
-	mMaxXSize = 0;
-	mMaxYSize = 0;
-	for (unsigned int c = 0; c < glyphCount; ++c)
-	{
-		Glyph g;
-		g.index = c;
-		for (int i = 0; i < mSubPixelCount; ++i)
-		{
-			if (FT_Load_Char(mFace, c, mLoadFlags))
-				return false;
-
-			const FT_GlyphSlot slot(mFace->glyph);
-			g.advance = slot->linearHoriAdvance / 65536.0;// Not rounded to nearest pixel
-			if (slot->format == FT_GLYPH_FORMAT_OUTLINE)
-				FT_Outline_Translate(&slot->outline, i * 64 / mSubPixelCount, 0);// 64 units per pixel
-			if (FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL))
-				return false;
-
-			const FT_Bitmap& bitmap(slot->bitmap);
-			auto& image(g.images[i]);
-			image.xSize = bitmap.width;
-			image.ySize = bitmap.rows;
-			image.xBearing = slot->bitmap_left;
-			image.yBearing = slot->bitmap_top;
-
-			auto& pixels(bitmaps[c * mSubPixelCount + i]);
-			for (int row = 0; row < image.ySize; ++row)
-				pixels.insert(pixels.end(), bitmap.buffer + row * bitmap.pitch,
-					bitmap.buffer + row * bitmap.pitch + image.xSize);
-
-			mMaxXSize = std::max(mMaxXSize, bitmap.width);
-			mMaxYSize = std::max(mMaxYSize, bitmap.rows);
-		}
-
-		mGlyphs.insert(std::make_pair(static_cast<char>(c), g));
-	}
-
-	// Leave an empty border so neighboring images can't affect each other
-	++mMaxXSize;
-	++mMaxYSize;
-
-	// Second loop arranges the images with one layer for each character
 	const unsigned int layerWidth(mMaxXSize * mSubPixelCount);
-	std::vector<GLubyte> texture(layerWidth * mMaxYSize * glyphCount, 0);
-	for (unsigned int c = 0; c < glyphCount; ++c)
+	const unsigned int layerCount(mBitmaps.size() / mSubPixelCount);
+	std::vector<GLubyte> texture(layerWidth * mMaxYSize * layerCount, 0);
+	for (const auto& glyph : mGlyphs)
 	{
+		const Glyph& g(glyph.second);
 		for (int i = 0; i < mSubPixelCount; ++i)
 		{
-			const auto& image(mGlyphs[static_cast<char>(c)].images[i]);
-			const auto& pixels(bitmaps[c * mSubPixelCount + i]);
+			const auto& image(g.images[i]);
+			if (image.xSize == 0)
+				continue;
+
+			const auto& pixels(mBitmaps[g.index * mSubPixelCount + i]);
 			for (int row = 0; row < image.ySize; ++row)
 				std::copy_n(pixels.begin() + row * image.xSize, image.xSize,
-					texture.begin() + (c * mMaxYSize + row) * layerWidth + i * mMaxXSize);
+					texture.begin() + (g.index * mMaxYSize + row) * layerWidth + i * mMaxXSize);
 		}
 	}
 
-	glGenTextures(1, &mTextureId);
+	if (!glIsTexture(mTextureId))
+		glGenTextures(1, &mTextureId);
 	glBindTexture(GL_TEXTURE_2D_ARRAY, mTextureId);
 
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RED, layerWidth, mMaxYSize, glyphCount,
+	glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RED, layerWidth, mMaxYSize, layerCount,
 		0, GL_RED, GL_UNSIGNED_BYTE, texture.data());
 
 	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -378,10 +404,9 @@ bool Text::GenerateGlyphs()
 	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 0);
 
 	glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
-	mGlyphsGenerated = true;
+	mTextureModified = false;
 
 	assert(!RenderWindow::GLHasError());
-	return true;
 }
 
 //=============================================================================
@@ -392,7 +417,7 @@ bool Text::GenerateGlyphs()
 //					to the start of the next one.  Does not use OpenGL.
 //
 // Input Arguments:
-//		c	= const char&
+//		c	= const char32_t&
 //
 // Output Arguments:
 //		None
@@ -401,18 +426,73 @@ bool Text::GenerateGlyphs()
 //		double
 //
 //=============================================================================
-double Text::GetAdvance(const char& c) const
+double Text::GetAdvance(const char32_t& c) const
 {
 	const auto glyph(mGlyphs.find(c));
 	if (glyph != mGlyphs.end())
 		return glyph->second.advance * mScale;
 
-	// Only ASCII characters are supported
-	if (mGlyphsGenerated || !mFace || static_cast<unsigned char>(c) > 127
-		|| FT_Load_Char(mFace, c, mLoadFlags))
+	if (!mFace || FT_Load_Char(mFace, c, mLoadFlags))
 		return 0.0;
 
 	return mFace->glyph->linearHoriAdvance / 65536.0 * mScale;
+}
+
+//=============================================================================
+// Class:			Text
+// Function:		DecodeUTF8
+//
+// Description:		Converts UTF-8 text to a list of characters.  Any bytes that
+//					are not valid UTF-8 are assumed to be Latin-1 characters.
+//
+// Input Arguments:
+//		s	= const std::string&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		std::u32string
+//
+//=============================================================================
+std::u32string Text::DecodeUTF8(const std::string& s)
+{
+	std::u32string decoded;
+	for (size_t i = 0; i < s.length(); ++i)
+	{
+		const unsigned char first(s[i]);
+		unsigned int extraBytes(0);
+		if (first >= 0xC2 && first <= 0xDF)
+			extraBytes = 1;
+		else if (first >= 0xE0 && first <= 0xEF)
+			extraBytes = 2;
+		else if (first >= 0xF0 && first <= 0xF4)
+			extraBytes = 3;
+
+		char32_t c(first);
+		if (extraBytes > 0 && i + extraBytes < s.length())
+		{
+			char32_t multiByte(first & (0x3F >> extraBytes));
+			unsigned int j;
+			for (j = 1; j <= extraBytes; ++j)
+			{
+				const unsigned char next(s[i + j]);
+				if ((next & 0xC0) != 0x80)
+					break;
+				multiByte = (multiByte << 6) | (next & 0x3F);
+			}
+
+			if (j > extraBytes)
+			{
+				c = multiByte;
+				i += extraBytes;
+			}
+		}
+
+		decoded.push_back(c);
+	}
+
+	return decoded;
 }
 
 //=============================================================================
@@ -460,10 +540,31 @@ void Text::FreeFTResources()
 //=============================================================================
 Primitive::BufferInfo Text::BuildText()
 {
-	if (mBufferVector.size() > 0)
-		return AssembleBuffers();
+	if (mPendingText.empty())
+		AppendText(mText);
 
-	Primitive::BufferInfo bufferInfo(BuildLocalText());
+	// Rendering all of the glyphs first ensures that the size and arrangement
+	// of the texture won't change while building the buffer
+	DoInternalInitialization();
+	mRenderer.InitializePrimitiveType(*this);
+	if (mIsOK)
+	{
+		for (const auto& pending : mPendingText)
+		{
+			for (const auto& c : pending.text)
+				GetGlyph(c);
+		}
+		UpdateTexture();
+	}
+
+	Primitive::BufferInfo bufferInfo;
+	if (mIsOK)
+	{
+		for (const auto& pending : mPendingText)
+			AddToBuffer(pending, bufferInfo);
+	}
+
+	mPendingText.clear();
 	ConfigureVertexArray(bufferInfo);
 
 	return bufferInfo;
@@ -537,13 +638,12 @@ Text::BoundingBox Text::GetBoundingBox(const std::string& s)
 	b.yUp = 0;
 	b.yDown = 0;
 
-	for (const auto& c : s)
-	{
-		const auto glyphIt(mGlyphs.find(c));
-		if (glyphIt == mGlyphs.end())
-			continue;
+	if (!mIsOK)
+		return b;
 
-		const auto& image(glyphIt->second.images[0]);
+	for (const auto& c : DecodeUTF8(s))
+	{
+		const auto& image(GetGlyph(c).images[0]);
 		b.yUp = std::max(b.yUp, image.yBearing);
 		b.yDown = std::min(b.yDown, image.yBearing - image.ySize);
 	}
@@ -575,7 +675,7 @@ Text::BoundingBox Text::GetBoundingBox(const std::string& s)
 double Text::GetWidth(const std::string& s) const
 {
 	double width(0.0);
-	for (const auto& c : s)
+	for (const auto& c : DecodeUTF8(s))
 		width += GetAdvance(c);
 
 	return width;
@@ -599,11 +699,13 @@ double Text::GetWidth(const std::string& s) const
 //=============================================================================
 void Text::DoInternalInitialization()
 {
-	if (!mGlyphsGenerated)
-	{
-		if (!GenerateGlyphs())
-			mIsOK = false;
-	}
+	if (mInitialized)
+		return;
+
+	if (!mFace || FT_Select_Charmap(mFace, FT_ENCODING_UNICODE))
+		mIsOK = false;
+
+	mInitialized = true;
 }
 
 //=============================================================================
@@ -694,94 +796,50 @@ void Text::SetOrientation(const double& angle)
 //=============================================================================
 void Text::AppendText(const std::string& text)
 {
-	SetText(text);
-	mBufferVector.push_back(BuildLocalText());
+	mPendingText.push_back(PositionedText{ DecodeUTF8(text), mX, mY });
 }
 
 //=============================================================================
 // Class:			Text
-// Function:		AssembleBuffers
+// Function:		AddToBuffer
 //
-// Description:		Assembles
+// Description:		Adds the vertices for the specified text to the buffer.
 //
 // Input Arguments:
-//		None
+//		text	= const PositionedText&
 //
 // Output Arguments:
-//		None
+//		bufferInfo	= Primitive::BufferInfo&
 //
 // Return Value:
 //		None
 //
 //=============================================================================
-Primitive::BufferInfo Text::AssembleBuffers()
+void Text::AddToBuffer(const PositionedText& text, Primitive::BufferInfo& bufferInfo)
 {
-	Primitive::BufferInfo bufferInfo;
-
-	for (const auto& buffer : mBufferVector)
-	{
-		bufferInfo.indexBuffer.insert(bufferInfo.indexBuffer.end(),
-			buffer.indexBuffer.begin(),
-			buffer.indexBuffer.end());
-		bufferInfo.vertexBuffer.insert(bufferInfo.vertexBuffer.end(),
-			buffer.vertexBuffer.begin(),
-			buffer.vertexBuffer.end());
-		bufferInfo.vertexCount += buffer.vertexCount;
-	}
-
-	ConfigureVertexArray(bufferInfo);
-	mBufferVector.clear();
-
-	return bufferInfo;
-}
-
-//=============================================================================
-// Class:			Text
-// Function:		BuildLocalText
-//
-// Description:		Allocates buffers and populates local (CPU-side) memory
-//					to render text.
-//
-// Input Arguments:
-//		None
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		Primitive::BufferInfo
-//
-//=============================================================================
-Primitive::BufferInfo Text::BuildLocalText()
-{
-	DoInternalInitialization();
-	mRenderer.InitializePrimitiveType(*this);
-
 	assert(sizeof(GLfloat) == sizeof(float));
 	assert(sizeof(GLuint) == sizeof(unsigned int));
 
-	Primitive::BufferInfo bufferInfo;
-	bufferInfo.vertexCount = 6 * mText.length();
+	unsigned int i(bufferInfo.vertexBuffer.size()), texI(bufferInfo.indexBuffer.size());
+	bufferInfo.vertexCount += 6 * text.text.length();
 	bufferInfo.vertexBuffer.resize(bufferInfo.vertexCount * 4);
 	bufferInfo.indexBuffer.resize(bufferInfo.vertexCount);
 
-	double xStart(mX);
-
-	unsigned int i(0), texI(0);
-	for (const auto &c : mText)
+	double xStart(text.x);
+	for (const auto &c : text.text)
 	{
-		const Glyph& g(mGlyphs[c]);
+		const Glyph& g(GetGlyph(c));
 
 		// Align each image with the pixels of the window, then choose the image
 		// which accounts for the remaining fraction of a pixel
 		double x(xStart);
-		double y(mY);
+		double y(text.y);
 		int subPixel(0);
 		if (mScale == 1.0)
 		{
 			const double position(floor(xStart * mSubPixelCount + 0.5));
 			x = floor(position / mSubPixelCount);
-			y = floor(mY + 0.5);
+			y = floor(text.y + 0.5);
 			subPixel = static_cast<int>(position - x * mSubPixelCount);
 		}
 
@@ -792,9 +850,10 @@ Primitive::BufferInfo Text::BuildLocalText()
 		const GLfloat w = image.xSize * mScale;
 		const GLfloat h = image.ySize * mScale;
 
-		const float texLeft(static_cast<float>(subPixel) / mSubPixelCount);
-		const float texRight(texLeft + static_cast<float>(image.xSize) / (mMaxXSize * mSubPixelCount));
-		const float texBottom(static_cast<float>(image.ySize) / mMaxYSize);
+		// Texture coordinates have units of pixels
+		const float texLeft(static_cast<float>(subPixel * mMaxXSize));
+		const float texRight(texLeft + static_cast<float>(image.xSize));
+		const float texBottom(static_cast<float>(image.ySize));
 
 		bufferInfo.indexBuffer[texI++] = g.index;
 		bufferInfo.indexBuffer[texI++] = g.index;
@@ -834,9 +893,7 @@ Primitive::BufferInfo Text::BuildLocalText()
 		bufferInfo.vertexBuffer[i++] = texBottom;
 
 		xStart += g.advance * mScale;
-    }
-
-	return bufferInfo;
+	}
 }
 
 //=============================================================================

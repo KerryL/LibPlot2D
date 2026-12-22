@@ -232,7 +232,7 @@ void Legend::UpdateBoundingBox()
 	unsigned int maxStringWidth(0);
 	for (const auto& entry : mEntries)
 	{
-		boundingBox = mText.GetBoundingBox(entry.text.ToStdString());
+		boundingBox = mText.GetBoundingBox(entry.text.utf8_str().data());
 		if (boundingBox.xRight > static_cast<int>(maxStringWidth))
 			maxStringWidth = boundingBox.xRight;
 	}
@@ -1086,7 +1086,7 @@ void Legend::BuildLabelStrings()
 	{
 		y -= GetEntrySpacing() + mTextHeight;
 		mText.SetPosition(x + 2 * GetEntrySpacing() + GetSampleLength(), y);
-		mText.AppendText(entry.text.ToStdString());
+		mText.AppendText(entry.text.utf8_str().data());
 	}
 }
 

@@ -389,12 +389,65 @@ wxArrayString DataFile::GetCurveInformation(unsigned int &headerLineCount,
 				}
 			}
 		}
-		previousLines.Add(nextLine);
+		previousLines.Add(DecodeText(nextLine));
 	}
 
 	names.Empty();
 	file.close();
 	return names;
+}
+
+//=============================================================================
+// Class:			DataFile
+// Function:		DecodeText
+//
+// Description:		Converts text from a file to a wxString.  Files containing
+//					special characters are usually saved as UTF-8, but older
+//					files may use Latin-1.
+//
+// Input Arguments:
+//		s	= const std::string&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		wxString
+//
+//=============================================================================
+wxString DataFile::DecodeText(const std::string& s)
+{
+	// Some programs (i.e. Excel) mark the beginning of UTF-8 files
+	const size_t start(s.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0);
+
+	const wxString decoded(wxString::FromUTF8(s.data() + start, s.length() - start));
+	if (decoded.IsEmpty() && s.length() > start)
+		return wxString::From8BitData(s.data(), s.length());
+
+	return decoded;
+}
+
+//=============================================================================
+// Class:			DataFile
+// Function:		ParseLineIntoColumns
+//
+// Description:		Parses a line read from a file.
+//
+// Input Arguments:
+//		line		= const std::string&
+//		delimiter	= const wxString&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		wxArrayString
+//
+//=============================================================================
+wxArrayString DataFile::ParseLineIntoColumns(const std::string& line,
+	const wxString &delimiter) const
+{
+	return ParseLineIntoColumns(DecodeText(line), delimiter);
 }
 
 //=============================================================================

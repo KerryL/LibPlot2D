@@ -216,6 +216,7 @@ private:
 	int ComputeMainAxisLocation() const;
 	void ComputeGridAndTickCounts(unsigned int &tickCount, unsigned int *gridCount = nullptr);
 	void DrawMainAxis(const int &mainAxisLocation);
+	double AlignToPixels(const double& position) const;
 	void DrawHorizontalGrid(const unsigned int &count);
 	void DrawHorizontalTicks(const unsigned int &count, const int &mainAxisLocation);
 	void DrawVerticalGrid(const unsigned int &count);

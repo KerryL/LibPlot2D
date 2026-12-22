@@ -240,6 +240,16 @@ public:
 	/// \param m [in,out] Matrix to shift.
 	static void ShiftForExactPixelization(Eigen::Matrix4d& m);
 
+	/// Finds the position nearest to the specified position for which a
+	/// horizontal or vertical line completely covers the pixels it touches.
+	/// This prevents lines from appearing blurry.
+	///
+	/// \param position  Desired position of the center of the line.
+	/// \param lineWidth Width of the line (a whole number of pixels).
+	///
+	/// \returns The aligned position, within half a pixel of the desired position.
+	static double AlignToPixels(const double& position, const double& lineWidth);
+
 	/// \name Display scaling methods
 	/// All fixed on-screen sizes (fonts, line widths, margins, etc.) are
 	/// specified for a standard (96 DPI) display, and must be scaled before

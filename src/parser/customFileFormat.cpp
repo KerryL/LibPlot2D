@@ -20,6 +20,7 @@
 
 // Local headers
 #include "lp2d/parser/customFileFormat.h"
+#include "lp2d/parser/dataFile.h"
 
 namespace LibPlot2D
 {
@@ -399,17 +400,18 @@ bool CustomFileFormat::MatchNextLine(std::ifstream &inFile, const wxString &text
 	std::string nextLine;
 	std::getline(inFile, nextLine);
 
-	if (nextLine.length() < textToMatch.Len())
+	const wxString decodedLine(DataFile::DecodeText(nextLine));
+	if (decodedLine.Len() < textToMatch.Len())
 		return false;
 
 	if (matchCase)
 	{
-		if (textToMatch.Cmp(nextLine.substr(0, textToMatch.Len())) == 0)
+		if (textToMatch.Cmp(decodedLine.Left(textToMatch.Len())) == 0)
 			return true;
 	}
 	else
 	{
-		if (textToMatch.CmpNoCase(nextLine.substr(0, textToMatch.Len())) == 0)
+		if (textToMatch.CmpNoCase(decodedLine.Left(textToMatch.Len())) == 0)
 			return true;
 	}
 

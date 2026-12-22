@@ -22,6 +22,7 @@
 
 // Standard C++ headers
 #include <vector>
+#include <string>
 #include <fstream>
 #include <memory>
 
@@ -58,6 +59,13 @@ public:
 	/// \returns Pointer to a new DataFile of the appropriate type.
 	template<typename T>
 	static std::unique_ptr<DataFile> Create(const wxString& fileName);
+
+	/// Converts text read from a file (UTF-8 or Latin-1) to a wxString.
+	///
+	/// \param s Text to convert.
+	///
+	/// \returns The converted text.
+	static wxString DecodeText(const std::string& s);
 
 	/// Performs initialization of this object.
 	void Initialize();
@@ -218,6 +226,15 @@ protected:
 	///
 	/// \return List of data parsed from \p line.
 	wxArrayString ParseLineIntoColumns(wxString line,
+		const wxString &delimiter) const;
+
+	/// Splits up a line read from a file, which may be UTF-8 or Latin-1.
+	///
+	/// \param line      Line to parse.
+	/// \param delimiter Delimiter that separates columns.
+	///
+	/// \returns A list of strings, one for each column.
+	wxArrayString ParseLineIntoColumns(const std::string& line,
 		const wxString &delimiter) const;
 
 	/// Converts the time string with the given format into the specified
