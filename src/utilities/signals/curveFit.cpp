@@ -74,7 +74,7 @@ CurveFit::PolynomialFit CurveFit::DoPolynomialFit(const Dataset2D &data,
 	}
 
 	Eigen::VectorXd coefficients(
-		A.jacobiSvd(Eigen::ComputeThinU | Eigen::ComputeThinV).solve(b));
+		A.jacobiSvd<Eigen::ComputeThinU | Eigen::ComputeThinV>().solve(b));
 	for (i = 0; i <= order; ++i)
 		fit.coefficients[i] = coefficients(i,0) / pow(maxX, i);
 	ComputeRSquared(data, fit);
