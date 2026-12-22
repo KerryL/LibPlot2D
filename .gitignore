@@ -6,6 +6,7 @@ lib/
 lib64/
 *.opendb
 *.db
+.vs/
 
 *.suo
 *.sdf
