@@ -96,7 +96,7 @@ PlotListGrid::PlotListGrid(GuiInterface& guiInterface, wxWindow *parent,
 	wxWindowID id) : wxGrid(parent, id), mGuiInterface(guiInterface)
 {
 	Build();
-	guiInterface.SetPlotListGrid(this);
+	guiInterface.SetPlotListGrid(*this);
 }
 
 //=============================================================================
@@ -219,53 +219,316 @@ void PlotListGrid::CreateGridContextMenu(const wxPoint &position, const unsigned
 
 //=============================================================================
 // Class:			PlotListGrid
-// Function:		AddDataRowToGrid
+// Function:		AddDataRow
 //
-// Description:		Adds the entry for the data to the options grid.
+// Description:		Adds a row for the specified curve.
 //
 // Input Arguments:
-//		name	= const wxString&
-//		visible	= const bool&
+//		curve	= const unsigned int&
 //
 // Output Arguments:
 //		None
 //
 // Return Value:
-//		unsigned int specifying the index of the new data
+//		None
 //
 //=============================================================================
-unsigned int PlotListGrid::AddDataRow(const wxString &name, const bool& visible)
+void PlotListGrid::AddDataRow(const unsigned int& curve)
 {
-	const unsigned int index(GetNumberRows());
+	const int row(GetNumberRows());
+	assert(row == GetRow(curve));
 	AppendRows();
 
 	const unsigned int maxMarkerSize(5);
 
-	SetCellRenderer(index, static_cast<int>(Column::Visible), new wxGridCellBoolRenderer);
-	SetCellRenderer(index, static_cast<int>(Column::RightAxis), new wxGridCellBoolRenderer);
-	SetCellEditor(index, static_cast<int>(Column::LineSize), new wxGridCellFloatEditor(1, 1));
-	SetCellEditor(index, static_cast<int>(Column::MarkerSize), new wxGridCellNumberEditor(-1, maxMarkerSize));
+	SetCellRenderer(row, static_cast<int>(Column::Visible), new wxGridCellBoolRenderer);
+	SetCellRenderer(row, static_cast<int>(Column::RightAxis), new wxGridCellBoolRenderer);
+	SetCellEditor(row, static_cast<int>(Column::LineSize), new wxGridCellFloatEditor(1, 1));
+	SetCellEditor(row, static_cast<int>(Column::MarkerSize), new wxGridCellNumberEditor(-1, maxMarkerSize));
 
 	unsigned int i;
 	for (i = 1; i < static_cast<unsigned int>(Column::Count); ++i)
-			SetReadOnly(index, i, true);
-	SetReadOnly(index, static_cast<int>(Column::LineSize), false);
-	SetReadOnly(index, static_cast<int>(Column::MarkerSize), false);
-	SetCellValue(index, static_cast<int>(Column::Name), name);
+		SetReadOnly(row, i, true);
+	SetReadOnly(row, static_cast<int>(Column::LineSize), false);
+	SetReadOnly(row, static_cast<int>(Column::MarkerSize), false);
 
-	const Color color(GetNextColor(index));
+	UpdateDataRow(curve);
+}
 
-	SetCellBackgroundColour(index, static_cast<int>(Column::Color), color.ToWxColor());
-	SetCellValue(index, static_cast<int>(Column::LineSize), _T("1"));
-	SetCellValue(index, static_cast<int>(Column::MarkerSize), _T("-1"));
-	SetCellValue(index, static_cast<int>(Column::Visible), visible ? _T("1") : _T("0"));
+//=============================================================================
+// Class:			PlotListGrid
+// Function:		UpdateDataRow
+//
+// Description:		Displays the name and style of the specified curve.
+//
+// Input Arguments:
+//		curve	= const unsigned int&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotListGrid::UpdateDataRow(const unsigned int& curve)
+{
+	const int row(GetRow(curve));
+	const CurveStyle& style(GetModel()->GetStyle(curve));
 
-	const int width(GetColSize(static_cast<int>(Column::Name)));
-	AutoSizeColumn(static_cast<int>(Column::Name), false);
-	if (GetColSize(static_cast<int>(Column::Name)) < width)
-		SetColSize(static_cast<int>(Column::Name), width);
+	// Numbers are only replaced if the value is different, to preserve the
+	// format of what the user typed
+	double lineSize;
+	if (!GetCellValue(row, static_cast<int>(Column::LineSize)).ToDouble(&lineSize) || lineSize != style.lineSize)
+		SetCellValue(row, static_cast<int>(Column::LineSize), wxString::Format("%g", style.lineSize));
 
-	return index;
+	long markerSize;
+	if (!GetCellValue(row, static_cast<int>(Column::MarkerSize)).ToLong(&markerSize) || markerSize != style.markerSize)
+		SetCellValue(row, static_cast<int>(Column::MarkerSize), wxString::Format("%i", style.markerSize));
+
+	SetCellValue(row, static_cast<int>(Column::Name), GetModel()->GetName(curve));
+	SetCellValue(row, static_cast<int>(Column::Visible), style.visible ? _T("1") : _T("0"));
+	SetCellValue(row, static_cast<int>(Column::RightAxis), style.rightAxis ? _T("1") : _T("0"));
+
+	const wxColour color(style.color.ToWxColor());
+	if (GetCellBackgroundColour(row, static_cast<int>(Column::Color)) != color)
+	{
+		SetCellBackgroundColour(row, static_cast<int>(Column::Color), color);
+		mRefreshPending = true;// Changing the color doesn't redraw the cell
+	}
+}
+
+//=============================================================================
+// Class:			PlotListGrid
+// Function:		CurveAdded
+//
+// Description:		Adds a row for a new curve.
+//
+// Input Arguments:
+//		index	= const unsigned int&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotListGrid::CurveAdded(const unsigned int& index)
+{
+	BeginBatch();
+	if (GetNumberRows() == 0)
+		AddTimeRow();
+	AddDataRow(index);
+	EndBatch();
+	mRowsAdded = true;
+}
+
+//=============================================================================
+// Class:			PlotListGrid
+// Function:		CurveRemoved
+//
+// Description:		Removes the row for a curve.
+//
+// Input Arguments:
+//		index	= const unsigned int&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotListGrid::CurveRemoved(const unsigned int& index)
+{
+	DeleteRows(GetRow(index));
+	if (GetNumberRows() == 1)
+		DeleteRows();
+	mRowsRemoved = true;
+}
+
+//=============================================================================
+// Class:			PlotListGrid
+// Function:		CurveChanged
+//
+// Description:		Updates the row for a curve.
+//
+// Input Arguments:
+//		index	= const unsigned int&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotListGrid::CurveChanged(const unsigned int& index)
+{
+	UpdateDataRow(index);
+}
+
+//=============================================================================
+// Class:			PlotListGrid
+// Function:		AxesChanged
+//
+// Description:		Updates the label for the X data.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotListGrid::AxesChanged()
+{
+	if (GetNumberRows() > 0)
+		SetCellValue(0, static_cast<int>(Column::Name), GetModel()->GetXLabel());
+}
+
+//=============================================================================
+// Class:			PlotListGrid
+// Function:		UpdateFinished
+//
+// Description:		Adjusts the layout after a group of changes.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotListGrid::UpdateFinished()
+{
+	if (mRowsRemoved)
+		AutoSizeColumns();
+
+	if (mRowsAdded)
+	{
+		// Make room for the names, but don't shrink the column
+		const int width(GetColSize(static_cast<int>(Column::Name)));
+		AutoSizeColumn(static_cast<int>(Column::Name), false);
+		if (GetColSize(static_cast<int>(Column::Name)) < width)
+			SetColSize(static_cast<int>(Column::Name), width);
+		Scroll(-1, GetNumberRows());
+	}
+
+	if (mRefreshPending)
+		Refresh();
+
+	mRowsAdded = false;
+	mRowsRemoved = false;
+	mRefreshPending = false;
+}
+
+//=============================================================================
+// Class:			PlotListGrid
+// Function:		UpdateCursorValues
+//
+// Description:		Displays the values of the curves at the cursors.
+//
+// Input Arguments:
+//		leftVisible		= const bool&
+//		rightVisible	= const bool&
+//		leftValue		= const double&
+//		rightValue		= const double&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotListGrid::UpdateCursorValues(const bool& leftVisible, const bool& rightVisible,
+	const double& leftValue, const double& rightValue)
+{
+	if (!GetModel() || (!leftVisible && !rightVisible && !mCursorValuesShown))
+		return;
+	mCursorValuesShown = leftVisible || rightVisible;
+
+	// TODO:  This would be nicer with smart precision so we show enough digits but not too many
+	// For each curve, update the cursor values
+	bool showXDifference(false);
+	for (int row = 1; row < GetNumberRows(); ++row)
+	{
+		UpdateSingleCursorValue(row, leftValue, Column::LeftCursor, leftVisible);
+		UpdateSingleCursorValue(row, rightValue, Column::RightCursor, rightVisible);
+
+		if (leftVisible && rightVisible)
+		{
+			const Dataset2D& data(GetModel()->GetData(GetCurve(row)));
+			double left, right;
+			if (data.GetYAt(leftValue, left) && data.GetYAt(rightValue, right))
+			{
+				SetCellValue(row, static_cast<int>(Column::Difference), wxString::Format("%f", right - left));
+				showXDifference = true;
+			}
+			else
+				SetCellValue(row, static_cast<int>(Column::Difference), wxEmptyString);
+		}
+	}
+
+	if (showXDifference)
+		SetCellValue(0, static_cast<int>(Column::Difference), wxString::Format("%f", rightValue - leftValue));
+}
+
+//=============================================================================
+// Class:			PlotListGrid
+// Function:		UpdateSingleCursorValue
+//
+// Description:		Displays the value of one curve at one cursor.
+//
+// Input Arguments:
+//		row			= const int&
+//		value		= const double&
+//		column		= const Column&
+//		isVisible	= const bool&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotListGrid::UpdateSingleCursorValue(const int& row, const double& value,
+	const Column& column, const bool& isVisible)
+{
+	if (isVisible)
+	{
+		SetCellValue(0, static_cast<int>(column), wxString::Format("%f", value));
+
+		bool exact;
+		double valueOut;
+		if (GetModel()->GetData(GetCurve(row)).GetYAt(value, valueOut, &exact))
+		{
+			if (exact)
+				SetCellValue(row, static_cast<int>(column), _T("*") + wxString::Format("%f", valueOut));
+			else
+				SetCellValue(row, static_cast<int>(column), wxString::Format("%f", valueOut));
+		}
+		else
+			SetCellValue(row, static_cast<int>(column), wxEmptyString);
+	}
+	else
+	{
+		SetCellValue(0, static_cast<int>(column), wxEmptyString);
+		SetCellValue(row, static_cast<int>(column), wxEmptyString);
+
+		// The difference column only exists if both cursors are visible
+		SetCellValue(0, static_cast<int>(Column::Difference), wxEmptyString);
+		SetCellValue(row, static_cast<int>(Column::Difference), wxEmptyString);
+	}
 }
 
 //=============================================================================
@@ -331,11 +594,10 @@ void PlotListGrid::GridDoubleClickEvent(wxGridEvent &event)
 	dialog.CenterOnParent();
 	dialog.SetTitle(_T("Choose Line Color"));
 	if (dialog.ShowModal() == wxID_OK)
-    {
-        colorData = dialog.GetColourData();
-		SetCellBackgroundColour(row, static_cast<int>(Column::Color),
-			colorData.GetColour());
-		mGuiInterface.UpdateCurveProperties(row - 1);
+	{
+		CurveStyle style(GetModel()->GetStyle(GetCurve(row)));
+		style.color = Color(dialog.GetColourData().GetColour());
+		GetModel()->SetStyle(GetCurve(row), style);
 	}
 }
 
@@ -357,7 +619,7 @@ void PlotListGrid::GridDoubleClickEvent(wxGridEvent &event)
 //=============================================================================
 void PlotListGrid::GridLeftClickEvent(wxGridEvent &event)
 {
-	unsigned int row = event.GetRow();
+	const int row(event.GetRow());
 
 	// This stuff may be necessary after bug is fixed with wxGrid::GetSelectedRows()?
 	// See ButtonRemoveCurveClickedEvent() for details
@@ -373,14 +635,15 @@ void PlotListGrid::GridLeftClickEvent(wxGridEvent &event)
 		event.GetCol() != static_cast<int>(Column::RightAxis)))
 		return;
 
-	if (GetCellValue(row, event.GetCol()).Cmp(_T("1")) == 0)
-		SetCellValue(row, event.GetCol(), wxEmptyString);
+	CurveStyle style(GetModel()->GetStyle(GetCurve(row)));
+	if (event.GetCol() == static_cast<int>(Column::Visible))
+		style.visible = !style.visible;
 	else
-		SetCellValue(row, event.GetCol(), _T("1"));
+		style.rightAxis = !style.rightAxis;
 
+	GuiInterface::ScopedUpdate update(mGuiInterface);
+	GetModel()->SetStyle(GetCurve(row), style);
 	mGuiInterface.ShowAppropriateXLabel();
-
-	mGuiInterface.UpdateCurveProperties(row - 1);
 }
 
 //=============================================================================
@@ -401,18 +664,38 @@ void PlotListGrid::GridLeftClickEvent(wxGridEvent &event)
 //=============================================================================
 void PlotListGrid::GridCellChangeEvent(wxGridEvent &event)
 {
-	unsigned int row(event.GetRow());
-	if (row == 0 ||
-		(event.GetCol() != static_cast<int>(Column::LineSize) &&
-		event.GetCol() != static_cast<int>(Column::MarkerSize)))
+	const int row(event.GetRow());
+	if (row == 0)
 	{
 		event.Skip();
-		mGuiInterface.UpdateLegend();// Included in case of text changes
-		mGuiInterface.RefreshRenderer();
 		return;
 	}
 
-	mGuiInterface.UpdateCurveProperties(row - 1);
+	const unsigned int curve(GetCurve(row));
+	const wxString value(GetCellValue(row, event.GetCol()));
+	CurveStyle style(GetModel()->GetStyle(curve));
+
+	// If the text isn't a number, the previous value is displayed again
+	if (event.GetCol() == static_cast<int>(Column::LineSize))
+	{
+		double lineSize;
+		if (value.ToDouble(&lineSize))
+			style.lineSize = lineSize;
+		GetModel()->SetStyle(curve, style);
+	}
+	else if (event.GetCol() == static_cast<int>(Column::MarkerSize))
+	{
+		long markerSize;
+		if (value.ToLong(&markerSize))
+			style.markerSize = static_cast<int>(markerSize);
+		GetModel()->SetStyle(curve, style);
+	}
+	else
+	{
+		event.Skip();
+		if (event.GetCol() == static_cast<int>(Column::Name))
+			GetModel()->SetName(curve, value);
+	}
 }
 
 //=============================================================================
@@ -813,7 +1096,7 @@ void PlotListGrid::ContextFitCurve(wxCommandEvent& WXUNUSED(event))
 // Class:			PlotListGrid
 // Function:		AddTimeRow
 //
-// Description:		Adds the entry for the time data to the options grid.
+// Description:		Adds the row for the X data (always the first row).
 //
 // Input Arguments:
 //		None
@@ -828,62 +1111,11 @@ void PlotListGrid::ContextFitCurve(wxCommandEvent& WXUNUSED(event))
 void PlotListGrid::AddTimeRow()
 {
 	AppendRows();
-
-	mGuiInterface.SetXDataLabel(mGuiInterface.GetCurrentFileFormat());
+	SetCellValue(0, static_cast<int>(Column::Name), GetModel()->GetXLabel());
 
 	unsigned int i;
 	for (i = 0; i < static_cast<unsigned int>(Column::Count); ++i)
 		SetReadOnly(0, i, true);
-}
-
-//=============================================================================
-// Class:			PlotListGrid
-// Function:		GetNextColor
-//
-// Description:		Determines the next color to use (cycles through all the
-//					pre-defined colors).
-//
-// Input Arguments:
-//		index	= const unsigned int&
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		Color to sue
-//
-//=============================================================================
-Color PlotListGrid::GetNextColor(const unsigned int &index) const
-{
-	unsigned int colorIndex = (index - 1) % 12;
-	if (colorIndex == 0)
-		return Color::GetColor(0.84, 0.15, 0.16);// (red)
-	else if (colorIndex == 1)
-		return Color::GetColor(0.12, 0.42, 0.76);// (blue)
-	else if (colorIndex == 2)
-		return Color::GetColor(0.17, 0.63, 0.17);// (green)
-	else if (colorIndex == 3)
-		return Color::GetColor(0.90, 0.60, 0.00);// (gold)
-	else if (colorIndex == 4)
-		return Color::GetColor(0.00, 0.62, 0.65);// (teal)
-	else if (colorIndex == 5)
-		return Color::GetColor(0.80, 0.25, 0.72);// (magenta)
-	else if (colorIndex == 6)
-		return Color::GetColor(0.55, 0.34, 0.29);// (reddish brown)
-	else if (colorIndex == 7)
-		return Color::GetColor(0.48, 0.33, 0.78);// (purple)
-	else if (colorIndex == 8)
-		return Color::GetColor(0.10, 0.38, 0.20);// (dark green)
-	else if (colorIndex == 9)
-		return Color::GetColor(0.55, 0.54, 0.12);// (gold brown)
-	else if (colorIndex == 10)
-		return Color::GetColor(0.93, 0.50, 0.66);// (pink)
-	else if (colorIndex == 11)
-		return Color::ColorBlack;
-	else
-		assert(false);
-
-	return Color::ColorBlack;
 }
 
 //=============================================================================

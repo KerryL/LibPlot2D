@@ -16,9 +16,8 @@
 #ifndef COLOR_H_
 #define COLOR_H_
 
-// wxWidgets forward declarations
-class wxString;
-class wxColor;
+// wxWidgets headers
+#include <wx/colour.h>
 
 namespace LibPlot2D
 {

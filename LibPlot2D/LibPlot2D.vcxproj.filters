@@ -16,6 +16,12 @@
     <Filter Include="Header Files\gui">
       <UniqueIdentifier>{35664b86-9948-477a-a71d-62f5e44fdb39}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Header Files\model">
+      <UniqueIdentifier>{0c1f6a52-7a3e-4b1d-9d58-3f2e6b7a9c10}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files\model">
+      <UniqueIdentifier>{5e8d2b74-1c9f-4e36-8a07-b4d1c2e3f521}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Header Files\parser">
       <UniqueIdentifier>{9aaa057b-ec99-4b98-849f-7c72a5d5d4a4}</UniqueIdentifier>
     </Filter>
@@ -96,6 +102,9 @@
     <ClInclude Include="..\include\lp2d\utilities\signals\curveFit.h">
       <Filter>Header Files\utilities\signals</Filter>
     </ClInclude>
+    <ClInclude Include="..\include\lp2d\utilities\signals\curveOperations.h">
+      <Filter>Header Files\utilities\signals</Filter>
+    </ClInclude>
     <ClInclude Include="..\include\lp2d\utilities\signals\derivative.h">
       <Filter>Header Files\utilities\signals</Filter>
     </ClInclude>
@@ -165,6 +174,9 @@
     <ClInclude Include="..\include\lp2d\renderer\primitives\zoomBox.h">
       <Filter>Header Files\renderer\primitives</Filter>
     </ClInclude>
+    <ClInclude Include="..\include\lp2d\model\plotModel.h">
+      <Filter>Header Files\model</Filter>
+    </ClInclude>
     <ClInclude Include="..\include\lp2d\parser\baumullerFile.h">
       <Filter>Header Files\parser</Filter>
     </ClInclude>
@@ -197,6 +209,9 @@
     </ClInclude>
     <ClInclude Include="..\include\lp2d\libPlot2D.h">
       <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\lp2d\parser\fileLoader.h">
+      <Filter>Header Files\parser</Filter>
     </ClInclude>
     <ClInclude Include="..\include\lp2d\parser\fileTypeManager.h">
       <Filter>Header Files\parser</Filter>
@@ -235,6 +250,9 @@
     </ClCompile>
     <ClCompile Include="..\src\gui\textInputDialog.cpp">
       <Filter>Source Files\gui</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\model\plotModel.cpp">
+      <Filter>Source Files\model</Filter>
     </ClCompile>
     <ClCompile Include="..\src\parser\baumullerFile.cpp">
       <Filter>Source Files\parser</Filter>
@@ -317,6 +335,9 @@
     <ClCompile Include="..\src\utilities\signals\curveFit.cpp">
       <Filter>Source Files\utilities\signals</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\utilities\signals\curveOperations.cpp">
+      <Filter>Source Files\utilities\signals</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\utilities\signals\derivative.cpp">
       <Filter>Source Files\utilities\signals</Filter>
     </ClCompile>
@@ -343,6 +364,9 @@
     </ClCompile>
     <ClCompile Include="..\src\gitHash.cpp">
       <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\parser\fileLoader.cpp">
+      <Filter>Source Files\parser</Filter>
     </ClCompile>
     <ClCompile Include="..\src\parser\fileTypeManager.cpp">
       <Filter>Source Files\parser</Filter>

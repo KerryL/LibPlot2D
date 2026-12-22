@@ -5,6 +5,8 @@ VisualStudioVersion = 14.0.25123.0
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "LibPlot2D", "LibPlot2D\LibPlot2D.vcxproj", "{BB25E2EF-CD0E-45E1-8B71-95E40F975CDB}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "LibPlot2DTests", "LibPlot2D\LibPlot2DTests.vcxproj", "{5D2B7C1E-3F0A-4C55-9E0B-6A1F2C8D7E43}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Win32 = Debug|Win32
@@ -21,6 +23,12 @@ Global
 		{BB25E2EF-CD0E-45E1-8B71-95E40F975CDB}.Release|Win32.Build.0 = Release|Win32
 		{BB25E2EF-CD0E-45E1-8B71-95E40F975CDB}.Release|x64.ActiveCfg = Release|x64
 		{BB25E2EF-CD0E-45E1-8B71-95E40F975CDB}.Release|x64.Build.0 = Release|x64
+		{5D2B7C1E-3F0A-4C55-9E0B-6A1F2C8D7E43}.Debug|Win32.ActiveCfg = Debug|x64
+		{5D2B7C1E-3F0A-4C55-9E0B-6A1F2C8D7E43}.Debug|x64.ActiveCfg = Debug|x64
+		{5D2B7C1E-3F0A-4C55-9E0B-6A1F2C8D7E43}.Debug|x64.Build.0 = Debug|x64
+		{5D2B7C1E-3F0A-4C55-9E0B-6A1F2C8D7E43}.Release|Win32.ActiveCfg = Release|x64
+		{5D2B7C1E-3F0A-4C55-9E0B-6A1F2C8D7E43}.Release|x64.ActiveCfg = Release|x64
+		{5D2B7C1E-3F0A-4C55-9E0B-6A1F2C8D7E43}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

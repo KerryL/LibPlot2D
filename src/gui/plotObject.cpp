@@ -16,7 +16,6 @@
 
 // Local headers
 #include "lp2d/gui/plotObject.h"
-#include "lp2d/gui/guiInterface.h"
 #include "lp2d/renderer/plotRenderer.h"
 #include "lp2d/renderer/color.h"
 #include "lp2d/renderer/primitives/plotCurve.h"
@@ -65,7 +64,6 @@ const unsigned int PlotObject::mVerticalOffsetWithoutScale(25);
 // Input Arguments:
 //		renderer		= PlotRenderer& reference to the object that handles the
 //						  drawing operations
-//		guiInterface	= GuiInterface&
 //
 // Output Arguments:
 //		None
@@ -74,8 +72,7 @@ const unsigned int PlotObject::mVerticalOffsetWithoutScale(25);
 //		None
 //
 //=============================================================================
-PlotObject::PlotObject(PlotRenderer &renderer, GuiInterface& guiInterface)
-	: mRenderer(renderer), mGuiInterface(guiInterface)
+PlotObject::PlotObject(PlotRenderer &renderer) : mRenderer(renderer)
 {
 	CreateAxisObjects();
 	InitializeFonts();
@@ -209,9 +206,6 @@ void PlotObject::Update()
 	mRenderer.ShiftLegendWithRightMargin(static_cast<int>(mAxisRight->GetOffsetFromWindowEdge()) - previousRightMargin);
 
 	mRenderer.UpdateCursors();
-	mGuiInterface.UpdateCursorValues(
-		mRenderer.GetLeftCursorVisible(), mRenderer.GetRightCursorVisible(),
-		mRenderer.GetLeftCursorValue(), mRenderer.GetRightCursorValue());
 }
 
 //=============================================================================
@@ -467,7 +461,6 @@ void PlotObject::RemovePlot(const unsigned int &index)
 	mRenderer.RemoveActor(mPlotList[index]);
 
 	mPlotList.erase(mPlotList.begin() + index);
-	mDataList.erase(mDataList.begin() + index);
 }
 
 //=============================================================================
@@ -490,7 +483,6 @@ void PlotObject::AddCurve(const Dataset2D &data)
 {
 	PlotCurve *newPlot = new PlotCurve(mRenderer, data);
 	mPlotList.push_back(newPlot);
-	mDataList.push_back(&data);
 
 	newPlot->BindToXAxis(mAxisBottom);
 	newPlot->BindToYAxis(mAxisLeft);
@@ -516,7 +508,7 @@ void PlotObject::FormatPlot()
 {
 	UpdateAxesOffsets();
 	FormatTitle();
-	if (mDataList.size() == 0)
+	if (mPlotList.size() == 0)
 		return;
 
 	SetOriginalAxisLimits();
@@ -898,13 +890,13 @@ void PlotObject::SetOriginalAxisLimits()
 	mRightUsed = false;
 	unsigned int i;
 	Axis *yAxis;
-	for (i = 0; i < static_cast<unsigned int>(mDataList.size()); ++i)
+	for (i = 0; i < static_cast<unsigned int>(mPlotList.size()); ++i)
 	{
 		if (!mPlotList[i]->GetIsVisible())
 			continue;
 		if (!mLeftUsed && !mRightUsed)
 		{
-			mXMinOriginal = GetFirstValidValue(mDataList[i]->GetX());
+			mXMinOriginal = GetFirstValidValue(mPlotList[i]->GetData().GetX());
 			mXMaxOriginal = mXMinOriginal;
 		}
 
@@ -912,16 +904,16 @@ void PlotObject::SetOriginalAxisLimits()
 		if (yAxis == mAxisLeft && !mLeftUsed)
 		{
 			mLeftUsed = true;
-			mYLeftMinOriginal = GetFirstValidValue(mDataList[i]->GetY());
+			mYLeftMinOriginal = GetFirstValidValue(mPlotList[i]->GetData().GetY());
 			mYLeftMaxOriginal = mYLeftMinOriginal;
 		}
 		else if (yAxis == mAxisRight && !mRightUsed)
 		{
 			mRightUsed = true;
-			mYRightMinOriginal = GetFirstValidValue(mDataList[i]->GetY());
+			mYRightMinOriginal = GetFirstValidValue(mPlotList[i]->GetData().GetY());
 			mYRightMaxOriginal = mYRightMinOriginal;
 		}
-		GetAxisExtremes(*mDataList[i], yAxis);
+		GetAxisExtremes(mPlotList[i]->GetData(), yAxis);
 	}
 }
 
@@ -2234,8 +2226,8 @@ wxString PlotObject::GetTitle() const
 unsigned long long PlotObject::GetTotalPointCount() const
 {
 	unsigned long long count(0);
-	for (const auto& data : mDataList)
-		count += data->GetNumberOfPoints();
+	for (const auto& plot : mPlotList)
+		count += plot->GetData().GetNumberOfPoints();
 
 	return count;
 }

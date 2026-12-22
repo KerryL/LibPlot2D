@@ -21,18 +21,18 @@
 #include <wx/grid.h>
 
 // Local headers
+#include "lp2d/model/plotModel.h"
 #include "lp2d/utilities/signals/curveFit.h"
 
 namespace LibPlot2D
 {
 
 // Local forward declarations
-class Color;
 class GuiInterface;
 
 /// Class for displaying information about plot curves and providing a
 /// context-menu interface to additional plotting functions.
-class PlotListGrid : public wxGrid
+class PlotListGrid : public wxGrid, public PlotModel::Observer
 {
 public:
 	/// Constructor.
@@ -44,24 +44,14 @@ public:
 		wxWindowID id = wxID_ANY);
 	~PlotListGrid() = default;
 
-	/// Gets the color to use for the next curve.
+	/// Displays the values of the curves at the cursors.
 	///
-	/// \param index The index of the next curve.
-	///
-	/// \returns The color to use for the next curve.
-	Color GetNextColor(const unsigned int& index) const;
-
-	/// Adds a time row to the grid.  This is only to be called if the grid
-	/// does not contain any rows.
-	void AddTimeRow();
-
-	/// Adds a new data row to the grid.
-	///
-	/// \param name    The name of the curve.
-	/// \param visible Indicates whether or not the curve is selected to be visible.
-	///
-	/// \returns The row index of the new data.
-	unsigned int AddDataRow(const wxString& name, const bool& visible);
+	/// \param leftVisible  True if the left cursor is visible in the plot area.
+	/// \param rightVisible True if the right cursor is visible in the plot area.
+	/// \param leftValue    X-value of the left cursor.
+	/// \param rightValue   X-value of the right cursor.
+	void UpdateCursorValues(const bool& leftVisible, const bool& rightVisible,
+		const double& leftValue, const double& rightValue);
 
 	/// Enumeration of columns contained within the grid.
 	enum class Column
@@ -81,6 +71,29 @@ public:
 
 private:
 	GuiInterface& mGuiInterface;
+
+	// The first row is for the X data, so the row numbers are offset from the
+	// curve indices.  This is the only class that needs to know this.
+	static int GetRow(const unsigned int& curve) { return static_cast<int>(curve) + 1; }
+	static unsigned int GetCurve(const int& row) { return static_cast<unsigned int>(row - 1); }
+
+	// PlotModel::Observer methods
+	void CurveAdded(const unsigned int& index) override;
+	void CurveRemoved(const unsigned int& index) override;
+	void CurveChanged(const unsigned int& index) override;
+	void AxesChanged() override;
+	void UpdateFinished() override;
+
+	bool mRowsAdded = false;
+	bool mRowsRemoved = false;
+	bool mRefreshPending = false;
+	bool mCursorValuesShown = false;
+
+	void AddTimeRow();
+	void AddDataRow(const unsigned int& curve);
+	void UpdateDataRow(const unsigned int& curve);
+	void UpdateSingleCursorValue(const int& row, const double& value,
+		const Column& column, const bool& isVisible);
 
 	void CreateGridContextMenu(const wxPoint& position,
 		const unsigned int& row);

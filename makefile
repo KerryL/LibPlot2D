@@ -10,6 +10,7 @@ TARGET_DEBUG = Plot2d_d
 # Directories in which to search for source files
 DIRS = \
 	src/gui \
+	src/model \
 	src/parser \
 	src/renderer \
 	src/renderer/primitives \
@@ -31,7 +32,7 @@ OBJS_RELEASE = $(filter-out $(VERSION_FILE_OBJ_RELEASE),$(TEMP_OBJS_RELEASE))
 ALL_OBJS_DEBUG = $(OBJS_DEBUG) $(VERSION_FILE_OBJ_DEBUG)
 ALL_OBJS_RELEASE = $(OBJS_RELEASE) $(VERSION_FILE_OBJ_RELEASE)
 
-.PHONY: all debug clean version install
+.PHONY: all debug clean version install test
 
 all: $(TARGET)
 debug: $(TARGET_DEBUG)
@@ -54,6 +55,15 @@ $(OBJDIR_DEBUG)%.o: %.cpp
 	$(MKDIR) $(dir $@)
 	$(CC) $(CFLAGS_DEBUG) -c $< -o $@
 
+# Builds and runs the tests (requires a display; use TEST_FILTER to run some of them)
+TEST_BIN = $(BINDIR)lp2dTests
+TEST_SRC = $(wildcard test/*.cpp)
+
+test: $(TARGET)
+	$(MKDIR) $(BINDIR)
+	$(CC) $(CFLAGS_RELEASE) $(TEST_SRC) $(LIBOUTDIR)lib$(TARGET).a $(LDFLAGS_RELEASE) -o $(TEST_BIN)
+	$(TEST_BIN) $(TEST_FILTER)
+
 install:
 	./make_pkgconfig.sh $(CURDIR)/include $(LIBOUTDIR) $(PKG_CONFIG_FILE).pc 0
 	./make_pkgconfig.sh $(CURDIR)/include $(LIBOUTDIR) $(PKG_CONFIG_FILE)_d.pc 1
@@ -73,4 +83,5 @@ version_release:
 clean:
 	$(RM) -r $(OBJDIR)
 	$(RM) -r $(LIBOUTDIR)
+	$(RM) $(TEST_BIN)
 	$(RM) $(VERSION_FILE)

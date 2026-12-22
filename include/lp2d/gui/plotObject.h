@@ -32,7 +32,6 @@ class TextRendering;
 class PlotCurve;
 class Dataset2D;
 class Color;
-class GuiInterface;
 
 /// Class for formatting the plot area and controlling axis properties.
 class PlotObject
@@ -40,9 +39,8 @@ class PlotObject
 public:
 	/// Constructor.
 	///
-	/// \param renderer     Reference to owning renderer.
-	/// \param guiInterface Reference to interface object.
-	PlotObject(PlotRenderer &renderer, GuiInterface& guiInterface);
+	/// \param renderer Reference to owning renderer.
+	explicit PlotObject(PlotRenderer &renderer);
 
 	/// Updates the plot formatting.
 	void Update();
@@ -216,7 +214,6 @@ public:
 
 private:
 	PlotRenderer &mRenderer;
-	GuiInterface &mGuiInterface;
 
 	static const unsigned int mHorizontalOffsetWithLabel;
 	static const unsigned int mHorizontalOffsetWithoutLabel;
@@ -258,7 +255,6 @@ private:
 
 	// The actual plot objects
 	std::vector<PlotCurve*> mPlotList;
-	std::vector<const Dataset2D*> mDataList;
 
 	std::string mFontFileName;
 	void CreateAxisObjects();

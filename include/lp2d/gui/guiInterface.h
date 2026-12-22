@@ -16,16 +16,18 @@
 #define GUI_INTERFACE_H_
 
 // Local headers
-#include "lp2d/utilities/managedList.h"
+#include "lp2d/model/plotModel.h"
 #include "lp2d/utilities/dataset2D.h"
-#include "lp2d/parser/dataFile.h"
+#include "lp2d/parser/fileLoader.h"
 #include "lp2d/renderer/plotRenderer.h"
 #include "lp2d/gui/plotListGrid.h"
-#include "lp2d/parser/fileTypeManager.h"
+
+// wxWidgets headers
+#include <wx/weakref.h>
 
 // Standard C++ headers
+#include <functional>
 #include <memory>
-#include <type_traits>
 
 // wxWidgets forward declarations
 class wxArrayString;
@@ -36,7 +38,6 @@ class wxFrame;
 namespace LibPlot2D
 {
 
-class Filter;
 struct FilterParameters;
 
 /// Class for managing interactions between different GUI components.
@@ -47,6 +48,23 @@ public:
 	///
 	/// \param owner Object owning the associated GUI components.
 	explicit GuiInterface(wxFrame* owner);
+	~GuiInterface();
+
+	/// Gets the description of the plot.
+	/// \returns The model, which owns the curves and their names and styles.
+	PlotModel& GetModel() { return mModel; }
+
+	/// Sets the grid that displays the list of curves (optional).  This is
+	/// called by the constructor for PlotListGrid.
+	///
+	/// \param grid Grid to associate with this.
+	void SetPlotListGrid(PlotListGrid& grid);
+
+	/// Sets the window that draws the plot.  This is called by the constructor
+	/// for PlotRenderer.
+	///
+	/// \param renderer Renderer to associate with this.
+	void SetRenderWindow(PlotRenderer& renderer);
 
 	/// Loads the specified files.  When the first file is loaded, user will be
 	/// prompted to select which data channels to extract.  If the file format
@@ -244,7 +262,7 @@ public:
 
 	/// Gets the number of curves that currently exist.
 	/// \returns The number of curves that currently exist.
-	unsigned int GetCurveCount() const { return mPlotList.GetCount(); }
+	unsigned int GetCurveCount() const { return mModel.GetCurveCount(); }
 
 	/// Returns status of curve visibility.
 	///
@@ -285,82 +303,49 @@ public:
 private:
 	wxFrame* mOwner;
 
-	void SetPlotListGrid(PlotListGrid* grid) { mGrid = grid; }
-	void SetRenderWindow(PlotRenderer* renderer) { mRenderer = renderer; }
+	PlotModel mModel;
 
-	friend PlotRenderer::PlotRenderer(GuiInterface& guiInterface,
-		wxWindow &wxParent, wxWindowID id, const wxGLAttributes& attr);
-	friend PlotListGrid::PlotListGrid(GuiInterface& guiInterface,
-		wxWindow* parent, wxWindowID id);
+	// These are set to nullptr when the windows are destroyed
+	wxWeakRef<PlotListGrid> mGrid;
+	wxWeakRef<PlotRenderer> mRenderer;
 
-	ManagedList<const Dataset2D> mPlotList;
+	void OnCursorsUpdated(wxCommandEvent& event);
 
-	PlotListGrid* mGrid = nullptr;
-	PlotRenderer* mRenderer = nullptr;
-
-	unsigned int mUpdateDepth = 0;
-	bool mLegendUpdatePending = false;
-	void SetLegendContents();
+	static std::vector<unsigned int> GetCurveIndices(const wxArrayInt& rows);
 
 	wxString mApplicationTitle;
 
-	wxString GenerateTemporaryFileName(const unsigned int &length = 10) const;
-
-	wxArrayString mLastFilesLoaded;
-	DataFile::SelectionData mLastSelectionInfo;
-	wxArrayString mLastDescriptions;
-
-	FileTypeManager mFileTypeManager;
+	FileLoader mFileLoader;
 
 	FileFormat mCurrentFileFormat = FileFormat::Generic;
 	wxString mGenericXAxisLabel;
+	bool mShowingFrequencyLabel = false;
 
 	bool GetXAxisScalingFactor(double &factor, wxString *label = nullptr);
 
-	void UpdateSingleCursorValue(const unsigned int &row, double value,
-		const PlotListGrid::Column &column, const bool &isVisible);
-
 	FilterParameters DisplayFilterDialog();
-	void ApplyFilter(const FilterParameters &parameters,
-		const std::unique_ptr<Dataset2D>& data);
-
-	std::unique_ptr<Dataset2D> GetCurveFitData(const unsigned int &order,
-		const std::unique_ptr<const Dataset2D>& data, wxString &name,
-		const unsigned int& row) const;
-	wxString GetCurveFitName(const CurveFit::PolynomialFit &fitData,
-		const unsigned int &row) const;
+	std::unique_ptr<Dataset2D> ApplyFilter(const FilterParameters &parameters,
+		const Dataset2D& data);
 
 	std::unique_ptr<Dataset2D> GetFFTData(
 		const std::unique_ptr<const Dataset2D>& data);
 
-	std::unique_ptr<Filter> GetFilter(const FilterParameters &parameters,
-		const double &sampleRate, const double &initialValue) const;
-
-	void AddFFTCurves(const double& xFactor,
-		std::unique_ptr<Dataset2D> amplitude, std::unique_ptr<Dataset2D> phase,
-		std::unique_ptr<Dataset2D> coherence, const wxString &namePortion);
-
-	void UpdateCurveQuality();
-
-	void SetMarkerSize(const unsigned int &curve, const int &size);
+	void AddFrequencyCurve(std::unique_ptr<Dataset2D> data, const wxString& name);
+	void AddModifiedCurves(const wxArrayInt& selectedRows,
+		const std::function<std::unique_ptr<Dataset2D>(const Dataset2D&)>& operation,
+		const wxString& prefix, const wxString& suffix);
 
 	bool XScalingFactorIsKnown(double &factor, wxString *label) const;
 	static wxString ExtractUnitFromDescription(const wxString &description);
 	static bool FindWrappedString(const wxString &s, wxString &contents,
 		const wxChar &open, const wxChar &close);
-
-	void UpdateCurveProperties(const unsigned int &index,
-		const Color &color, const bool &visible,
-		const bool &rightAxis);
 };
 
 
 template<typename T>
 void GuiInterface::RegisterFileType()
 {
-	static_assert(std::is_base_of<DataFile, T>::value,
-		"T must be a descendant of DataFile");
-	mFileTypeManager.RegisterFileType(T::IsType, DataFile::Create<T>);
+	mFileLoader.RegisterFileType<T>();
 }
 
 }// namespace LibPlot2D

@@ -32,11 +32,13 @@
     <ClInclude Include="..\include\lp2d\gui\rolloverSelectionDialog.h" />
     <ClInclude Include="..\include\lp2d\gui\textInputDialog.h" />
     <ClInclude Include="..\include\lp2d\libPlot2D.h" />
+    <ClInclude Include="..\include\lp2d\model\plotModel.h" />
     <ClInclude Include="..\include\lp2d\parser\baumullerFile.h" />
     <ClInclude Include="..\include\lp2d\parser\customFile.h" />
     <ClInclude Include="..\include\lp2d\parser\customFileFormat.h" />
     <ClInclude Include="..\include\lp2d\parser\customXMLFile.h" />
     <ClInclude Include="..\include\lp2d\parser\dataFile.h" />
+    <ClInclude Include="..\include\lp2d\parser\fileLoader.h" />
     <ClInclude Include="..\include\lp2d\parser\fileTypeManager.h" />
     <ClInclude Include="..\include\lp2d\parser\genericFile.h" />
     <ClInclude Include="..\include\lp2d\parser\kollmorgenFile.h" />
@@ -64,6 +66,7 @@
     <ClInclude Include="..\include\lp2d\utilities\math\expressionTree.h" />
     <ClInclude Include="..\include\lp2d\utilities\math\plotMath.h" />
     <ClInclude Include="..\include\lp2d\utilities\signals\curveFit.h" />
+    <ClInclude Include="..\include\lp2d\utilities\signals\curveOperations.h" />
     <ClInclude Include="..\include\lp2d\utilities\signals\derivative.h" />
     <ClInclude Include="..\include\lp2d\utilities\signals\fft.h" />
     <ClInclude Include="..\include\lp2d\utilities\signals\filter.h" />
@@ -84,11 +87,13 @@
     <ClCompile Include="..\src\gui\rangeLimitsDialog.cpp" />
     <ClCompile Include="..\src\gui\rolloverSelectionDialog.cpp" />
     <ClCompile Include="..\src\gui\textInputDialog.cpp" />
+    <ClCompile Include="..\src\model\plotModel.cpp" />
     <ClCompile Include="..\src\parser\baumullerFile.cpp" />
     <ClCompile Include="..\src\parser\customFile.cpp" />
     <ClCompile Include="..\src\parser\customFileFormat.cpp" />
     <ClCompile Include="..\src\parser\customXMLFile.cpp" />
     <ClCompile Include="..\src\parser\dataFile.cpp" />
+    <ClCompile Include="..\src\parser\fileLoader.cpp" />
     <ClCompile Include="..\src\parser\fileTypeManager.cpp" />
     <ClCompile Include="..\src\parser\genericFile.cpp" />
     <ClCompile Include="..\src\parser\kollmorgenFile.cpp" />
@@ -113,6 +118,7 @@
     <ClCompile Include="..\src\utilities\math\expressionTree.cpp" />
     <ClCompile Include="..\src\utilities\math\plotMath.cpp" />
     <ClCompile Include="..\src\utilities\signals\curveFit.cpp" />
+    <ClCompile Include="..\src\utilities\signals\curveOperations.cpp" />
     <ClCompile Include="..\src\utilities\signals\derivative.cpp" />
     <ClCompile Include="..\src\utilities\signals\fft.cpp" />
     <ClCompile Include="..\src\utilities\signals\filter.cpp" />

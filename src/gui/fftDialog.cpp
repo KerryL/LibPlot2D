@@ -525,9 +525,9 @@ void FFTDialog::UpdateOutputControls()
 	mFrequencyRange->SetLabel(wxString::Format("%0.3f Hz", 0.5 / mSampleTime));
 	mFrequencyResolution->SetLabel(wxString::Format("%0.3f Hz",
 		1.0 / (mSampleTime * GetWindowSize())));
-	mNumberOfAverages->SetLabel(wxString::Format("%i",
-		FastFourierTransform::GetNumberOfAverages(GetWindowSize(),
-			GetOverlap(), GetPointCount())));
+	mNumberOfAverages->SetLabel(wxString::Format("%lu",
+		static_cast<unsigned long>(FastFourierTransform::GetNumberOfAverages(
+			GetWindowSize(), GetOverlap(), GetPointCount()))));
 }
 
 //=============================================================================

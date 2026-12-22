@@ -39,6 +39,8 @@
 #include "lp2d/utilities/math/plotMath.h"
 #include "lp2d/utilities/guiUtilities.h"
 
+wxDEFINE_EVENT(CURSORS_UPDATED_EVENT, wxCommandEvent);
+
 namespace LibPlot2D
 {
 
@@ -123,7 +125,7 @@ PlotRenderer::PlotRenderer(GuiInterface& guiInterface, wxWindow &parent,
 	SetView3D(false);
 	SetDropTarget(static_cast<wxDropTarget*>(new DropTarget(guiInterface)));
 	CreateActors();
-	guiInterface.SetRenderWindow(this);
+	guiInterface.SetRenderWindow(*this);
 }
 
 //=============================================================================
@@ -246,7 +248,7 @@ END_EVENT_TABLE()
 //=============================================================================
 void PlotRenderer::UpdateDisplay()
 {
-	if (mUpdateLockCount > 0)
+	if (UpdateIsDeferred())
 	{
 		mUpdatePending = true;
 		return;
@@ -268,6 +270,11 @@ void PlotRenderer::UpdateDisplay()
 		mRightYScaleFunction = DoLineaerScale;
 
 	mPlot->Update();
+
+	wxCommandEvent event(CURSORS_UPDATED_EVENT, GetId());
+	event.SetEventObject(this);
+	event.StopPropagation();
+	ProcessWindowEvent(event);
 
 	// Only request a repaint here - multiple requests are combined into a single render
 	Refresh();
@@ -292,7 +299,8 @@ void PlotRenderer::UpdateDisplay()
 //=============================================================================
 void PlotRenderer::BeginUpdate()
 {
-	++mUpdateLockCount;
+	if (GetModel())
+		GetModel()->BeginUpdate();
 }
 
 //=============================================================================
@@ -314,10 +322,146 @@ void PlotRenderer::BeginUpdate()
 //=============================================================================
 void PlotRenderer::EndUpdate()
 {
-	assert(mUpdateLockCount > 0);
-	if (--mUpdateLockCount > 0)
-		return;
+	if (GetModel())
+		GetModel()->EndUpdate();
+}
 
+//=============================================================================
+// Class:			PlotRenderer
+// Function:		UpdateIsDeferred
+//
+// Description:		Checks to see if updates should wait until a group of changes is
+//					finished.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		bool
+//
+//=============================================================================
+bool PlotRenderer::UpdateIsDeferred() const
+{
+	return GetModel() && GetModel()->UpdateInProgress();
+}
+
+//=============================================================================
+// Class:			PlotRenderer
+// Function:		CurveAdded
+//
+// Description:		Adds a new curve to the plot.
+//
+// Input Arguments:
+//		index	= const unsigned int&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotRenderer::CurveAdded(const unsigned int& index)
+{
+	mPlot->AddCurve(GetModel()->GetData(index));
+	CurveChanged(index);
+}
+
+//=============================================================================
+// Class:			PlotRenderer
+// Function:		CurveRemoved
+//
+// Description:		Removes a curve from the plot.
+//
+// Input Arguments:
+//		index	= const unsigned int&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotRenderer::CurveRemoved(const unsigned int& index)
+{
+	mPlot->RemovePlot(index);
+	if (mPlot->GetCurveCount() == 0)
+		ClearZoomStack();
+
+	mLegendUpdatePending = true;
+	UpdateDisplay();
+}
+
+//=============================================================================
+// Class:			PlotRenderer
+// Function:		CurveChanged
+//
+// Description:		Applies the style of a curve.
+//
+// Input Arguments:
+//		index	= const unsigned int&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotRenderer::CurveChanged(const unsigned int& index)
+{
+	const CurveStyle& style(GetModel()->GetStyle(index));
+	mPlot->SetCurveProperties(index, style.color, style.visible,
+		style.rightAxis, style.lineSize, style.markerSize);
+
+	mLegendUpdatePending = true;
+	UpdateDisplay();
+	SaveCurrentZoom();
+}
+
+//=============================================================================
+// Class:			PlotRenderer
+// Function:		AxesChanged
+//
+// Description:		Applies the axis label.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotRenderer::AxesChanged()
+{
+	SetXLabel(GetModel()->GetXLabel());
+}
+
+//=============================================================================
+// Class:			PlotRenderer
+// Function:		UpdateFinished
+//
+// Description:		Performs the work that was deferred during a group of changes.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotRenderer::UpdateFinished()
+{
 	if (mUpdatePending)
 	{
 		mUpdatePending = false;
@@ -328,6 +472,13 @@ void PlotRenderer::EndUpdate()
 	{
 		mZoomSavePending = false;
 		SaveCurrentZoom();
+	}
+
+	// Must be done after the plot is updated, because the legend contents depend on the axis limits
+	if (mLegendUpdatePending)
+	{
+		mLegendUpdatePending = false;
+		UpdateLegend();
 	}
 }
 
@@ -349,7 +500,7 @@ void PlotRenderer::EndUpdate()
 //=============================================================================
 void PlotRenderer::CreateActors()
 {
-	mPlot = std::make_unique<PlotObject>(*this, mGuiInterface);
+	mPlot = std::make_unique<PlotObject>(*this);
 	SetBackgroundColor(Color::ColorWhite);
 
 	// Also create the mZoom box and cursors, even though they aren't drawn yet
@@ -631,7 +782,7 @@ bool PlotRenderer::ZoomChanged() const
 //=============================================================================
 void PlotRenderer::SaveCurrentZoom()
 {
-	if (mUpdateLockCount > 0)
+	if (UpdateIsDeferred())
 	{
 		mZoomSavePending = true;
 		return;
@@ -954,6 +1105,54 @@ void PlotRenderer::UpdateLegend(const std::vector<Legend::LegendEntryInfo> &entr
 {
 	if (mLegend)
 		mLegend->SetContents(entries);
+}
+
+//=============================================================================
+// Class:			PlotRenderer
+// Function:		UpdateLegend
+//
+// Description:		Updates the contents of the legend to match the visible curves.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotRenderer::UpdateLegend()
+{
+	if (UpdateIsDeferred())
+	{
+		mLegendUpdatePending = true;
+		return;
+	}
+
+	if (!GetModel())
+		return;
+
+	std::vector<Legend::LegendEntryInfo> entries;
+	for (unsigned int i = 0; i < GetModel()->GetCurveCount(); ++i)
+	{
+		const CurveStyle& style(GetModel()->GetStyle(i));
+		if (!style.visible)
+			continue;
+
+		Legend::LegendEntryInfo info;
+		info.text = GetModel()->GetName(i);
+		info.color = style.color;
+		info.lineSize = style.lineSize;
+		info.markerSize = style.markerSize;
+		if (CurveMarkersVisible(i))
+			info.markerSize = std::max(style.markerSize, 1);
+		entries.push_back(info);
+	}
+
+	UpdateLegend(entries);
+	Refresh();
 }
 
 //=============================================================================
@@ -1373,8 +1572,16 @@ void PlotRenderer::SetCurveProperties(const unsigned int &index, const Color &co
 									  const bool &visible, const bool &rightAxis,
 									  const double &lineSize, const int &markerSize)
 {
-	mPlot->SetCurveProperties(index, color, visible, rightAxis, lineSize, markerSize);
-	UpdateDisplay();
+	if (!GetModel())
+		return;
+
+	CurveStyle style;
+	style.color = color;
+	style.visible = visible;
+	style.rightAxis = rightAxis;
+	style.lineSize = lineSize;
+	style.markerSize = markerSize;
+	GetModel()->SetStyle(index, style);
 }
 
 //=============================================================================
@@ -1478,27 +1685,6 @@ void PlotRenderer::SetRightYLimits(const double &min, const double &max)
 
 //=============================================================================
 // Class:			PlotRenderer
-// Function:		AddCurve
-//
-// Description:		Sets properties for the specified curve object.
-//
-// Input Arguments:
-//		data	= const Dataset2D& to be plotted
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		None
-//
-//=============================================================================
-void PlotRenderer::AddCurve(const Dataset2D &data)
-{
-	mPlot->AddCurve(data);
-}
-
-//=============================================================================
-// Class:			PlotRenderer
 // Function:		RemoveAllCurves
 //
 // Description:		Removes all curves from the plot.
@@ -1515,34 +1701,8 @@ void PlotRenderer::AddCurve(const Dataset2D &data)
 //=============================================================================
 void PlotRenderer::RemoveAllCurves()
 {
-	mPlot->RemoveExistingPlots();
-
-	if (mPlot->GetCurveCount() == 0)
-		ClearZoomStack();
-}
-
-//=============================================================================
-// Class:			PlotRenderer
-// Function:		RemoveCurve
-//
-// Description:		Removes all curves from the plot.
-//
-// Input Arguments:
-//		index	= const unsigned int& specifying the curve to be removed
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		None
-//
-//=============================================================================
-void PlotRenderer::RemoveCurve(const unsigned int& index)
-{
-	mPlot->RemovePlot(index);
-
-	if (mPlot->GetCurveCount() == 0)
-		ClearZoomStack();
+	if (GetModel())
+		GetModel()->RemoveAllCurves();
 }
 
 //=============================================================================

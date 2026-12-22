@@ -20,20 +20,9 @@
 #include "lp2d/gui/frfDialog.h"
 #include "lp2d/gui/rangeLimitsDialog.h"
 #include "lp2d/gui/rolloverSelectionDialog.h"
-#include "lp2d/parser/dataFile.h"
-#include "lp2d/parser/baumullerFile.h"
-#include "lp2d/parser/customFile.h"
-#include "lp2d/parser/customXMLFile.h"
-#include "lp2d/parser/genericFile.h"
-#include "lp2d/parser/kollmorgenFile.h"
-#include "lp2d/utilities/arrayStringCompare.h"
 #include "lp2d/utilities/math/expressionTree.h"
 #include "lp2d/utilities/math/plotMath.h"
-#include "lp2d/utilities/signals/derivative.h"
-#include "lp2d/utilities/signals/rms.h"
-#include "lp2d/utilities/signals/integral.h"
-#include "lp2d/utilities/signals/fft.h"
-#include "lp2d/utilities/signals/filter.h"
+#include "lp2d/utilities/signals/curveOperations.h"
 #include "lp2d/utilities/guiUtilities.h"
 #include "lp2d/libPlot2D.h"
 
@@ -42,7 +31,6 @@
 #include <wx/file.h>
 
 // Standard C++ headers
-#include <map>
 #include <algorithm>
 
 namespace LibPlot2D
@@ -64,8 +52,80 @@ namespace LibPlot2D
 //		None
 //
 //=============================================================================
-GuiInterface::GuiInterface(wxFrame* owner) : mOwner(owner)
+GuiInterface::GuiInterface(wxFrame* owner) : mOwner(owner),
+	mFileLoader([owner](DataFile& file, DataFile::SelectionData& selection)
+	{
+		file.GetSelectionsFromUser(selection, owner);
+	})
 {
+}
+
+//=============================================================================
+// Class:			GuiInterface
+// Function:		~GuiInterface
+//
+// Description:		Destructor for GuiInterface class.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+GuiInterface::~GuiInterface()
+{
+	// The renderer often outlives this, because it is owned by another window
+	if (mRenderer)
+		mRenderer->Unbind(CURSORS_UPDATED_EVENT, &GuiInterface::OnCursorsUpdated, this);
+}
+
+//=============================================================================
+// Class:			GuiInterface
+// Function:		SetPlotListGrid
+//
+// Description:		Sets the grid that displays the list of curves.
+//
+// Input Arguments:
+//		grid	= PlotListGrid&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void GuiInterface::SetPlotListGrid(PlotListGrid& grid)
+{
+	mGrid = &grid;
+	mModel.AddObserver(grid);
+}
+
+//=============================================================================
+// Class:			GuiInterface
+// Function:		SetRenderWindow
+//
+// Description:		Sets the window that draws the plot.
+//
+// Input Arguments:
+//		renderer	= PlotRenderer&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void GuiInterface::SetRenderWindow(PlotRenderer& renderer)
+{
+	mRenderer = &renderer;
+	mRenderer->Bind(CURSORS_UPDATED_EVENT, &GuiInterface::OnCursorsUpdated, this);
+	mModel.AddObserver(renderer);
 }
 
 //=============================================================================
@@ -86,86 +146,16 @@ GuiInterface::GuiInterface(wxFrame* owner) : mOwner(owner)
 //=============================================================================
 bool GuiInterface::LoadFiles(const wxArrayString &fileList)
 {
-	unsigned int i, j;
-	std::vector<bool> loaded(fileList.size());
-	std::vector<std::unique_ptr<DataFile>> files(fileList.size());
-	typedef std::map<wxArrayString, DataFile::SelectionData,
-		ArrayStringCompare> SelectionMap;
-	SelectionMap selectionInfoMap;
-	SelectionMap::const_iterator it;
-	DataFile::SelectionData selectionInfo;
-	bool atLeastOneFileLoaded(false);
-	unsigned int firstLoaded(0), lastLoaded(0);
-	for (i = 0; i < fileList.Count(); ++i)
-	{
-		files[i] = mFileTypeManager.GetDataFile(fileList[i]);
-		if (!files[i])
-		{
-			// TODO:  Error message?
-			continue;
-		}
-
-		files[i]->Initialize();
-		it = selectionInfoMap.find(files[i]->GetAllDescriptions());
-		if (it == selectionInfoMap.end())
-		{
-			if (files[i]->DescriptionsMatch(mLastDescriptions))
-				selectionInfo = mLastSelectionInfo;
-			else
-				selectionInfo.selections.Clear();
-
-			if (mPlotList.GetCount() == 0 && files[i]->GetAllDescriptions().Count() == 2)// 2 descriptions because X column counts as one
-			{
-				// No existing data (no need for "Remove Existing Curves?") and
-				// only one curve in file - no need to ask anything of user.
-				selectionInfo.selections.Clear();// In case lastSelectionInfo was used to initialize selectionInfo
-				selectionInfo.selections.Add(0);
-				selectionInfoMap[files[i]->GetAllDescriptions()] = selectionInfo;
-			}
-			else
-			{
-				files[i]->GetSelectionsFromUser(selectionInfo, mOwner);
-				if (selectionInfo.selections.Count() < 1)
-					return false;
-				selectionInfoMap[files[i]->GetAllDescriptions()] = selectionInfo;
-			}
-		}
-		else
-			selectionInfo = it->second;
-
-		loaded[i] = selectionInfo.selections.Count() > 0 && files[i]->Load(selectionInfo);
-		if (loaded[i])
-		{
-			if (!atLeastOneFileLoaded)
-				firstLoaded = i;
-			lastLoaded = i;
-			atLeastOneFileLoaded = true;
-		}
-	}
-
-	if (!atLeastOneFileLoaded)
+	FileLoader::Contents contents;
+	if (!mFileLoader.Load(fileList, mModel.GetCurveCount() == 0, contents))
 		return false;
 
 	ScopedUpdate update(*this);
-
-	if (selectionInfo.removeExisting)
+	if (contents.removeExisting)
 		ClearAllCurves();
 
-	wxString curveName;
-	for (i = 0; i < fileList.Count(); ++i)
-	{
-		if (!loaded[i])
-			continue;
-
-		for (j = 0; j < files[i]->GetDataCount(); ++j)
-		{
-			if (fileList.Count() > 1)
-				curveName = files[i]->GetDescription(j + 1) + _T(" : ") + GuiUtilities::ExtractFileNameFromPath(fileList[i]);
-			else
-				curveName = files[i]->GetDescription(j + 1);
-			AddCurve(std::move(files[i]->GetDataset(j)), curveName);
-		}
-	}
+	for (auto& curve : contents.curves)
+		AddCurve(std::move(curve.data), curve.name);
 
 	if (mOwner)
 	{
@@ -175,15 +165,9 @@ bool GuiInterface::LoadFiles(const wxArrayString &fileList)
 			mOwner->SetTitle(GuiUtilities::ExtractFileNameFromPath(fileList[0]) + _T("- ") + mApplicationTitle);
 	}
 
-	mGenericXAxisLabel = files[firstLoaded]->GetDescription(0);
+	mGenericXAxisLabel = contents.xLabel;
 	SetXDataLabel(mGenericXAxisLabel);
 	mRenderer->SaveCurrentZoom();
-
-	// Because fileList is a reference (and may refer to lastFilesLoaded), we need to check for self-assignment
-	if (&fileList != &mLastFilesLoaded)
-		mLastFilesLoaded = fileList;
-	mLastSelectionInfo = selectionInfo;
-	mLastDescriptions = files[lastLoaded]->GetAllDescriptions();
 
 	return true;
 }
@@ -208,27 +192,19 @@ bool GuiInterface::LoadFiles(const wxArrayString &fileList)
 //=============================================================================
 bool GuiInterface::LoadText(const wxString &textData)
 {
-	wxString tempFileName(GenerateTemporaryFileName());
-	while (wxFile::Exists(tempFileName))
-		tempFileName = GenerateTemporaryFileName();
-
-	std::ofstream tempFile(tempFileName.mb_str(), std::ios::out);
-	if (!tempFile.good() || !tempFile.is_open())
+	wxString fileName;
+	if (!FileLoader::WriteTemporaryFile(textData, fileName))
 	{
-		tempFile.close();
-		if (remove(tempFileName.mb_str()) != 0)
-			wxMessageBox(_T("Error deleting temporary file '") + tempFileName + _T("'."),
-			_T("Could Not Delete File"), wxICON_ERROR, mOwner);
+		wxMessageBox(_T("Could not create temporary file '") + fileName + _T("'."),
+			_T("Error Writing File"), wxICON_ERROR, mOwner);
 		return false;
 	}
 
-	tempFile << textData;
-	tempFile.close();
+	const bool fileLoaded(LoadFiles(wxArrayString(1, &fileName)));
 
-	bool fileLoaded = LoadFiles(wxArrayString(1, &tempFileName));
-	if (remove(tempFileName.mb_str()) != 0)
-		wxMessageBox(_T("Error deleting temporary file '") + tempFileName + _T("'."),
-		_T("Could Not Delete File"), wxICON_ERROR, mOwner);
+	if (remove(fileName.mb_str()) != 0)
+		wxMessageBox(_T("Error deleting temporary file '") + fileName + _T("'."),
+			_T("Could Not Delete File"), wxICON_ERROR, mOwner);
 
 	if (fileLoaded && mOwner)
 		mOwner->SetTitle(_T("Clipboard Data - ") + mApplicationTitle);
@@ -254,54 +230,10 @@ bool GuiInterface::LoadText(const wxString &textData)
 //=============================================================================
 void GuiInterface::ReloadData()
 {
-	if (mLastFilesLoaded.IsEmpty())
-		return;
-
-	LoadFiles(mLastFilesLoaded);
-}
-
-//=============================================================================
-// Class:			GuiInterface
-// Function:		GenerateTemporaryFileName
-//
-// Description:		Generates a random string of characters to use as a file
-//					name (always ends with .tmp).
-//
-// Input Arguments:
-//		length	= const unsigned int&
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		wxString
-//
-//=============================================================================
-wxString GuiInterface::GenerateTemporaryFileName(const unsigned int &length) const
-{
-	wxString name;
-	unsigned int i;
-	for (i = 0; i < length; ++i)
-		name.Append((char)((rand() % 52) + 65));
-
-	// Remove illegal characters
-#ifdef __WXMSW__
-	name.Replace(_T("?"), _T(""));
-	name.Replace(_T("\""), _T(""));
-	name.Replace(_T("\\"), _T(""));
-	name.Replace(_T("/"), _T(""));
-	name.Replace(_T(":"), _T(""));
-	name.Replace(_T("*"), _T(""));
-	name.Replace(_T("|"), _T(""));
-	name.Replace(_T("<"), _T(""));
-	name.Replace(_T(">"), _T(""));
-#else
-	name.Replace(_T("/"), _T(""));
-#endif
-
-	name.Append(_T(".tmp"));
-
-	return name;
+	// Copy the list, because it's replaced when files are loaded
+	const wxArrayString fileList(mFileLoader.GetLastFiles());
+	if (!fileList.IsEmpty())
+		LoadFiles(fileList);
 }
 
 //=============================================================================
@@ -322,9 +254,7 @@ wxString GuiInterface::GenerateTemporaryFileName(const unsigned int &length) con
 //=============================================================================
 void GuiInterface::ClearAllCurves()
 {
-	ScopedUpdate update(*this);
-	while (mPlotList.GetCount() > 0)
-		RemoveCurve(0);
+	mModel.RemoveAllCurves();
 }
 
 //=============================================================================
@@ -355,7 +285,7 @@ void GuiInterface::AddCurve(wxString mathString, wxString name,
 		return;
 
 	// Parse string and determine what the new dataset should look like
-	ExpressionTree expression(&mPlotList);
+	ExpressionTree expression(&mModel.GetDatasets());
 	std::unique_ptr<Dataset2D> mathChannel(std::make_unique<Dataset2D>());
 
 	double xAxisFactor;
@@ -399,24 +329,9 @@ void GuiInterface::AddCurve(wxString mathString, wxString name,
 void GuiInterface::AddCurve(std::unique_ptr<Dataset2D> data, wxString name, const bool& visible)
 {
 	ScopedUpdate update(*this);
-	mPlotList.Add(std::move(data));
-
-	mRenderer->AddCurve(*mPlotList.Back());
-	if (mGrid)
-	{
-		mGrid->BeginBatch();
-		if (mGrid->GetNumberRows() == 0)
-			mGrid->AddTimeRow();
-		const unsigned int index(mGrid->AddDataRow(name, visible));
-		mGrid->EndBatch();
-
-		mGrid->Scroll(-1, mGrid->GetNumberRows());
-
-		UpdateCurveProperties(index - 1, mGrid->GetNextColor(index), visible, false);
-	}
-
-	UpdateCurveQuality();
-	mRenderer->UpdateDisplay();
+	if (mModel.GetCurveCount() == 0 && mShowingFrequencyLabel)
+		SetXDataLabel(mCurrentFileFormat);// Label is left from curves that no longer exist
+	mModel.AddCurve(std::move(data), name, visible);
 }
 
 //=============================================================================
@@ -438,13 +353,12 @@ void GuiInterface::AddCurve(std::unique_ptr<Dataset2D> data, wxString name, cons
 void GuiInterface::HideAllCurves()
 {
 	ScopedUpdate update(*this);
-	for (int row = 1; row < mGrid->GetNumberRows(); ++row)
+	for (unsigned int i = 0; i < mModel.GetCurveCount(); ++i)
 	{
-		mGrid->SetCellValue(row, static_cast<int>(PlotListGrid::Column::Visible), _T("0"));
-		UpdateCurveProperties(row - 1);
+		CurveStyle style(mModel.GetStyle(i));
+		style.visible = false;
+		mModel.SetStyle(i, style);
 	}
-
-	mRenderer->UpdateDisplay();
 }
 
 //=============================================================================
@@ -465,24 +379,7 @@ void GuiInterface::HideAllCurves()
 //=============================================================================
 void GuiInterface::RemoveCurve(const unsigned int &i)
 {
-	ScopedUpdate update(*this);
-
-	if (mGrid)
-	{
-		mGrid->DeleteRows(i + 1);
-
-		if (mGrid->GetNumberRows() == 1)
-			mGrid->DeleteRows();
-
-		mGrid->AutoSizeColumns();
-	}
-
-	mRenderer->RemoveCurve(i);
-	mPlotList.Remove(i);
-
-	UpdateCurveQuality();
-	UpdateLegend();
-	mRenderer->UpdateDisplay();
+	mModel.RemoveCurve(i);
 }
 
 //=============================================================================
@@ -503,21 +400,13 @@ void GuiInterface::RemoveCurve(const unsigned int &i)
 //=============================================================================
 void GuiInterface::RemoveCurves(wxArrayInt curves)
 {
-	curves.Sort([](int* a, int* b)
-	{
-		if (*a < *b)
-			return 1;
-		else if (*b < *a)
-			return -1;
-		return 0;
-	});
+	// Remove from the end of the list first, so the other indices remain valid
+	std::vector<unsigned int> indices(GetCurveIndices(curves));
+	std::sort(indices.rbegin(), indices.rend());
 
 	ScopedUpdate update(*this);
-	for (const auto& curve : curves)
-		// minus 1 because we remove based on curve index, not row index
-		RemoveCurve(curve - 1);
-
-	mRenderer->UpdateDisplay();
+	for (const auto& index : indices)
+		RemoveCurve(index);
 }
 
 //=============================================================================
@@ -538,7 +427,36 @@ void GuiInterface::RemoveCurves(wxArrayInt curves)
 //=============================================================================
 void GuiInterface::RemoveSelectedCurves()
 {
-	RemoveCurves(mGrid->GetSelectedRows());
+	if (mGrid)
+		RemoveCurves(mGrid->GetSelectedRows());
+}
+
+//=============================================================================
+// Class:			GuiInterface
+// Function:		GetCurveIndices
+//
+// Description:		Converts from grid rows to curve indices.  The first row (X data) is
+//					ignored.
+//
+// Input Arguments:
+//		rows	= const wxArrayInt&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		std::vector<unsigned int>
+//
+//=============================================================================
+std::vector<unsigned int> GuiInterface::GetCurveIndices(const wxArrayInt& rows)
+{
+	std::vector<unsigned int> indices;
+	for (const auto& row : rows)
+	{
+		if (row > 0)
+			indices.push_back(row - 1);
+	}
+	return indices;
 }
 
 //=============================================================================
@@ -566,47 +484,18 @@ void GuiInterface::RemoveSelectedCurves()
 void GuiInterface::UpdateCursorValues(const bool &leftVisible, const bool &rightVisible,
 		const double &leftValue, const double &rightValue)
 {
-	if (!mGrid)
-		return;
-
-	// TODO:  This would be nicer with smart precision so we show enough digits but not too many
-
-	// For each curve, update the cursor values
-	int i;
-	bool showXDifference(false);
-	for (i = 1; i < mGrid->GetNumberRows(); ++i)
-	{
-		UpdateSingleCursorValue(i, leftValue, PlotListGrid::Column::LeftCursor, leftVisible);
-		UpdateSingleCursorValue(i, rightValue, PlotListGrid::Column::RightCursor, rightVisible);
-
-		if (leftVisible && rightVisible)
-		{
-			double left, right;
-			if (mPlotList[i - 1]->GetYAt(leftValue, left) && mPlotList[i - 1]->GetYAt(rightValue, right))
-			{
-				mGrid->SetCellValue(i, static_cast<int>(PlotListGrid::Column::Difference), wxString::Format("%f", right - left));
-				showXDifference = true;
-			}
-			else
-				mGrid->SetCellValue(i, static_cast<int>(PlotListGrid::Column::Difference), wxEmptyString);
-		}
-	}
-
-	if (showXDifference)
-		mGrid->SetCellValue(0, static_cast<int>(PlotListGrid::Column::Difference), wxString::Format("%f", rightValue - leftValue));
+	if (mGrid)
+		mGrid->UpdateCursorValues(leftVisible, rightVisible, leftValue, rightValue);
 }
 
 //=============================================================================
 // Class:			GuiInterface
-// Function:		UpdateSingleCursorValue
+// Function:		OnCursorsUpdated
 //
-// Description:		Updates a single cursor value.
+// Description:		Displays the cursor values after the plot is updated.
 //
 // Input Arguments:
-//		row			= const unsigned int& specifying the mGrid row
-//		value		= const double& specifying the value to populate
-//		column		= const PlotListGrid::Column& specifying which mGrid column to populate
-//		isVisible	= const bool& indicating whether or not the cursor is visible
+//		event	= wxCommandEvent&
 //
 // Output Arguments:
 //		None
@@ -615,34 +504,11 @@ void GuiInterface::UpdateCursorValues(const bool &leftVisible, const bool &right
 //		None
 //
 //=============================================================================
-void GuiInterface::UpdateSingleCursorValue(const unsigned int &row,
-	double value, const PlotListGrid::Column &column, const bool &isVisible)
+void GuiInterface::OnCursorsUpdated(wxCommandEvent& event)
 {
-	if (isVisible)
-	{
-		mGrid->SetCellValue(0, static_cast<int>(column), wxString::Format("%f", value));
-
-		bool exact;
-		double valueOut;
-		if (mPlotList[row - 1]->GetYAt(value, valueOut, &exact))
-		{
-			if (exact)
-				mGrid->SetCellValue(row, static_cast<int>(column), _T("*") + wxString::Format("%f", valueOut));
-			else
-				mGrid->SetCellValue(row, static_cast<int>(column), wxString::Format("%f", valueOut));
-		}
-		else
-			mGrid->SetCellValue(row, static_cast<int>(column), wxEmptyString);
-	}
-	else
-	{
-		mGrid->SetCellValue(0, static_cast<int>(column), wxEmptyString);
-		mGrid->SetCellValue(row, static_cast<int>(column), wxEmptyString);
-
-		// The difference column only exists if both cursors are visible
-		mGrid->SetCellValue(0, static_cast<int>(PlotListGrid::Column::Difference), wxEmptyString);
-		mGrid->SetCellValue(row, static_cast<int>(PlotListGrid::Column::Difference), wxEmptyString);
-	}
+	UpdateCursorValues(mRenderer->GetLeftCursorVisible(), mRenderer->GetRightCursorVisible(),
+		mRenderer->GetLeftCursorValue(), mRenderer->GetRightCursorValue());
+	event.Skip();
 }
 
 //=============================================================================
@@ -663,11 +529,7 @@ void GuiInterface::UpdateSingleCursorValue(const unsigned int &row,
 //=============================================================================
 void GuiInterface::RegisterAllBuiltInFileTypes()
 {
-	RegisterFileType<BaumullerFile>();
-	RegisterFileType<KollmorgenFile>();
-	RegisterFileType<CustomFile>();
-	RegisterFileType<CustomXMLFile>();
-	RegisterFileType<GenericFile>();
+	mFileLoader.RegisterAllBuiltInFileTypes();
 }
 
 //=============================================================================
@@ -688,10 +550,6 @@ void GuiInterface::RegisterAllBuiltInFileTypes()
 //=============================================================================
 void GuiInterface::ExportData()
 {
-	// TODO:  Eliminate need for this
-	if (!mGrid)
-		return;
-
 	wxString wildcard(_T("Comma Separated (*.csv)|*.csv"));
 	wildcard.append("|Tab Delimited (*.txt)|*.txt");
 
@@ -707,81 +565,9 @@ void GuiInterface::ExportData()
 			return;
 	}
 
-	wxString delimiter;
-	if (pathAndFileName[0].Mid(pathAndFileName[0].Last('.')).CmpNoCase(_T(".txt")) == 0)
-		delimiter = _T("\t");
-	else
-		delimiter = _T(",");// FIXME:  Need to handle descriptions containing commas so we don't have problems with import later on
-
-	// Export both x and y data in case of asynchronous data or FFT, etc.
-	std::ofstream outFile(pathAndFileName[0].mb_str(), std::ios::out);
-	if (!outFile.is_open() || !outFile.good())
-	{
+	if (!FileLoader::Export(pathAndFileName[0], mModel, mGenericXAxisLabel))
 		wxMessageBox(_T("Could not open '") + pathAndFileName[0] + _T("' for output."),
 			_T("Error Writing File"), wxICON_ERROR, mOwner);
-		return;
-	}
-
-	unsigned int i, j(0);
-	wxString temp;
-	for (i = 1; i < mPlotList.GetCount() + 1; ++i)
-	{
-		if (mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Name)).Contains(_T("FFT")) ||
-			mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Name)).Contains(_T("FRF")))
-			outFile << _T("Frequency [Hz]") << delimiter;
-		else
-		{
-			if (delimiter.Cmp(",") == 0)
-			{
-				temp = mGenericXAxisLabel;
-				temp.Replace(",", ";");
-				outFile << temp.utf8_str().data() << delimiter;
-			}
-			else
-				outFile << mGenericXAxisLabel.utf8_str().data() << delimiter;
-		}
-
-		if (delimiter.Cmp(",") == 0)
-		{
-			temp = mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Name));
-			temp.Replace(",", ";");
-			outFile << temp.utf8_str().data();
-		}
-		else
-			outFile << mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Name)).utf8_str().data();
-
-		if (i == mPlotList.GetCount())
-			outFile << '\n';
-		else
-			outFile << delimiter;
-	}
-
-	outFile.precision(14);
-
-	bool done(false);
-	while (!done)
-	{
-		done = true;
-		for (i = 0; i < mPlotList.GetCount(); ++i)
-		{
-			if (j < mPlotList[i]->GetNumberOfPoints())
-				outFile << mPlotList[i]->GetX()[j] << delimiter << mPlotList[i]->GetY()[j];
-			else
-				outFile << delimiter;
-
-			if (i == mPlotList.GetCount() - 1)
-				outFile << '\n';
-			else
-				outFile << delimiter;
-
-			if (j + 1 < mPlotList[i]->GetNumberOfPoints())
-				done = false;
-		}
-
-		++j;
-	}
-
-	outFile.close();
 }
 
 //=============================================================================
@@ -809,39 +595,33 @@ void GuiInterface::GenerateFRF()
 			_T("Accuracy Warning"), wxICON_WARNING, mOwner);
 
 	wxArrayString descriptions;
-	if (mGrid)
-	{
-		int i;
-		for (i = 1; i < mGrid->GetNumberRows(); ++i)
-			descriptions.Add(mGrid->GetCellValue(i, 0));
-	}
-	else
-	{
-		// TODO:  What here?
-	}
+	for (unsigned int i = 0; i < mModel.GetCurveCount(); ++i)
+		descriptions.Add(mModel.GetName(i));
 
 	FRFDialog dialog(mOwner, descriptions);
 	if (dialog.ShowModal() != wxID_OK)
 		return;
 
-	std::unique_ptr<Dataset2D> amplitude(std::make_unique<Dataset2D>()), phase, coherence;
-
-	if (dialog.GetComputePhase())
-		phase = std::make_unique<Dataset2D>();
-	if (dialog.GetComputeCoherence())
-		coherence = std::make_unique<Dataset2D>();
-
-	if (!PlotMath::XDataConsistentlySpaced(*mPlotList[dialog.GetInputIndex()]) ||
-		!PlotMath::XDataConsistentlySpaced(*mPlotList[dialog.GetOutputIndex()]))
+	const Dataset2D& input(mModel.GetData(dialog.GetInputIndex()));
+	const Dataset2D& output(mModel.GetData(dialog.GetOutputIndex()));
+	if (!PlotMath::XDataConsistentlySpaced(input) || !PlotMath::XDataConsistentlySpaced(output))
 		wxMessageBox(_T("Warning:  X-data is not consistently spaced.  Results may be unreliable."),
 			_T("Accuracy Warning"), wxICON_WARNING, mOwner);
 
-	FastFourierTransform::ComputeFRF(*mPlotList[dialog.GetInputIndex()],
-		*mPlotList[dialog.GetOutputIndex()], dialog.GetNumberOfAverages(),
-		FastFourierTransform::WindowType::Hann, dialog.GetModuloPhase(), *amplitude, phase.get(), coherence.get());
+	CurveOperations::FRFOptions options;
+	options.averages = dialog.GetNumberOfAverages();
+	options.computePhase = dialog.GetComputePhase();
+	options.computeCoherence = dialog.GetComputeCoherence();
+	options.moduloPhase = dialog.GetModuloPhase();
+	auto response(CurveOperations::FRF(input, output, options, factor));
 
-	AddFFTCurves(factor, std::move(amplitude), std::move(phase), std::move(coherence), wxString::Format("[%u] to [%u]",
-		dialog.GetInputIndex() + 1, dialog.GetOutputIndex() + 1));
+	const wxString name(wxString::Format("[%u] to [%u]", dialog.GetInputIndex() + 1, dialog.GetOutputIndex() + 1));
+	ScopedUpdate update(*this);
+	AddFrequencyCurve(std::move(response.amplitude), _T("FRF Amplitude, ") + name + _T(", [dB]"));
+	if (response.phase)
+		AddFrequencyCurve(std::move(response.phase), _T("FRF Phase, ") + name + _T(", [deg]"));
+	if (response.coherence)
+		AddFrequencyCurve(std::move(response.coherence), _T("FRF Coherence, ") + name + _T(", [-]"));
 }
 
 //=============================================================================
@@ -867,14 +647,14 @@ void GuiInterface::CreateSignal()
 	double sampleRate(100.0);// [Hz]
 
 	double factor(1.0);
-	if (mPlotList.GetCount() > 0)
+	if (mModel.GetCurveCount() > 0)
 	{
 		GetXAxisScalingFactor(factor);
 
 		// Use first curve to pull time and frequency information
-		sampleRate = 1.0 / PlotMath::GetAverageXSpacing(*mPlotList[0]) * factor;
-		startTime = mPlotList[0]->GetX()[0] / factor;
-		duration = mPlotList[0]->GetX().back() / factor - startTime;
+		sampleRate = 1.0 / PlotMath::GetAverageXSpacing(*mModel.GetDatasets()[0]) * factor;
+		startTime = mModel.GetDatasets()[0]->GetX()[0] / factor;
+		duration = mModel.GetDatasets()[0]->GetX().back() / factor - startTime;
 	}
 
 	CreateSignalDialog dialog(mOwner, startTime, duration, sampleRate);
@@ -897,16 +677,13 @@ void GuiInterface::CreateSignal()
 
 //=============================================================================
 // Class:			GuiInterface
-// Function:		AddFFTCurves
+// Function:		AddFrequencyCurve
 //
-// Description:		Adds the FFT curves to the plot list.
+// Description:		Adds a curve without markers.
 //
 // Input Arguments:
-//		xFactor	= const double& scaling factor to convert X units to Hz
-//		amplitude	= std::unique_ptr<Dataset2D>
-//		phase		= std::unique_ptr<Dataset2D>
-//		coherence	= std::unique_ptr<Dataset2D>
-//		namePortion	= const wxString& identifying the input/output signals
+//		data	= std::unique_ptr<Dataset2D>
+//		name	= const wxString&
 //
 // Output Arguments:
 //		None
@@ -915,27 +692,43 @@ void GuiInterface::CreateSignal()
 //		None
 //
 //=============================================================================
-void GuiInterface::AddFFTCurves(const double& xFactor,
-	std::unique_ptr<Dataset2D> amplitude, std::unique_ptr<Dataset2D> phase,
-	std::unique_ptr<Dataset2D> coherence, const wxString &namePortion)
+void GuiInterface::AddFrequencyCurve(std::unique_ptr<Dataset2D> data, const wxString& name)
 {
-	amplitude->MultiplyXData(xFactor);
-	AddCurve(std::move(amplitude), _T("FRF Amplitude, ") + namePortion + _T(", [dB]"));
-	SetMarkerSize(mPlotList.GetCount() - 2, 0);
+	ScopedUpdate update(*this);
+	AddCurve(std::move(data), name);
 
-	if (phase)
-	{
-		phase->MultiplyXData(xFactor);
-		AddCurve(std::move(phase), _T("FRF Phase, ") + namePortion + _T(", [deg]"));
-		SetMarkerSize(mPlotList.GetCount() - 2, 0);
-	}
+	const unsigned int index(mModel.GetCurveCount() - 1);
+	CurveStyle style(mModel.GetStyle(index));
+	style.markerSize = 0;
+	mModel.SetStyle(index, style);
+}
 
-	if (coherence)
-	{
-		coherence->MultiplyXData(xFactor);
-		AddCurve(std::move(coherence), _T("FRF Coherence, ") + namePortion + _T(", [-]"));
-		SetMarkerSize(mPlotList.GetCount() - 2, 0);
-	}
+//=============================================================================
+// Class:			GuiInterface
+// Function:		AddModifiedCurves
+//
+// Description:		Adds a new curve for each of the selected curves.
+//
+// Input Arguments:
+//		selectedRows	= const wxArrayInt&
+//		operation		= const std::function<std::unique_ptr<Dataset2D>(const Dataset2D&)>&
+//		prefix			= const wxString&, text to add before the original name
+//		suffix			= const wxString&, text to add after the original name
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void GuiInterface::AddModifiedCurves(const wxArrayInt& selectedRows,
+	const std::function<std::unique_ptr<Dataset2D>(const Dataset2D&)>& operation,
+	const wxString& prefix, const wxString& suffix)
+{
+	ScopedUpdate update(*this);
+	for (const auto& curve : GetCurveIndices(selectedRows))
+		AddCurve(operation(mModel.GetData(curve)), prefix + mModel.GetName(curve) + suffix);
 }
 
 //=============================================================================
@@ -1034,9 +827,6 @@ bool GuiInterface::SetTimeUnits(const wxString& unitString)
 //=============================================================================
 void GuiInterface::ScaleXData(const wxArrayInt& selectedRows)
 {
-	if (!mGrid)// TODO:  Eliminate need for this check
-		return;
-
 	double factor(0.0);
 	wxString factorText(_T("0.0"));
 
@@ -1053,42 +843,23 @@ void GuiInterface::ScaleXData(const wxArrayInt& selectedRows)
 	// If applied to the row 0, apply to all curves
 	if (selectedRows.Count() == 1 && selectedRows[0] == 0)
 	{
-		unsigned int stopIndex(mPlotList.GetCount());
+		const unsigned int count(mModel.GetCurveCount());
 		unsigned int i;
-		for (i = 0; i < stopIndex; ++i)
+		for (i = 0; i < count; ++i)
 		{
-			std::unique_ptr<Dataset2D> scaledData(std::make_unique<Dataset2D>(*mPlotList[i]));
-			scaledData->MultiplyXData(factor);
-			AddCurve(std::move(scaledData), mGrid->GetCellValue(i + 1, static_cast<int>(PlotListGrid::Column::Name)));
-
-			mGrid->SetCellBackgroundColour(i + stopIndex + 1, static_cast<int>(PlotListGrid::Column::Color),
-				mGrid->GetCellBackgroundColour(i + 1, static_cast<int>(PlotListGrid::Column::Color)));
-			mGrid->SetCellValue(i + stopIndex + 1, static_cast<int>(PlotListGrid::Column::LineSize),
-				mGrid->GetCellValue(i + 1, static_cast<int>(PlotListGrid::Column::LineSize)));
-			mGrid->SetCellValue(i + stopIndex + 1, static_cast<int>(PlotListGrid::Column::MarkerSize),
-				mGrid->GetCellValue(i + 1, static_cast<int>(PlotListGrid::Column::MarkerSize)));
-			mGrid->SetCellValue(i + stopIndex + 1, static_cast<int>(PlotListGrid::Column::Visible),
-				mGrid->GetCellValue(i + 1, static_cast<int>(PlotListGrid::Column::Visible)));
-			mGrid->SetCellValue(i + stopIndex + 1, static_cast<int>(PlotListGrid::Column::RightAxis),
-				mGrid->GetCellValue(i + 1, static_cast<int>(PlotListGrid::Column::RightAxis)));
-
-			UpdateCurveProperties(i + stopIndex);
+			mModel.AddCurve(CurveOperations::ScaleX(mModel.GetData(i), factor),
+				wxString(mModel.GetName(i)), CurveStyle(mModel.GetStyle(i)));
 		}
 
-		for (i = stopIndex; i > 0; --i)
+		for (i = count; i > 0; --i)
 			RemoveCurve(i - 1);
 	}
 	// If applied to any other row, apply only to that row (by duplicating curve)
 	else
-	{
-		for (const auto& row : selectedRows)
+		AddModifiedCurves(selectedRows, [&factor](const Dataset2D& data)
 		{
-			std::unique_ptr<Dataset2D> scaledData(std::make_unique<Dataset2D>(*mPlotList[row - 1]));
-			scaledData->MultiplyXData(factor);
-			AddCurve(std::move(scaledData), mGrid->GetCellValue(row, static_cast<int>(PlotListGrid::Column::Name))
-				+ wxString::Format(", X-scaled by %f", factor));
-		}
-	}
+			return CurveOperations::ScaleX(data, factor);
+		}, wxEmptyString, wxString::Format(", X-scaled by %f", factor));
 }
 
 //=============================================================================
@@ -1110,16 +881,7 @@ void GuiInterface::ScaleXData(const wxArrayInt& selectedRows)
 //=============================================================================
 void GuiInterface::PlotDerivative(const wxArrayInt& selectedRows)
 {
-	// Create new dataset containing the derivative of dataset and add it to the plot
-	ScopedUpdate update(*this);
-	for (const auto& row : selectedRows)
-	{
-		std::unique_ptr<Dataset2D> newData(std::make_unique<Dataset2D>(
-			DiscreteDerivative::ComputeTimeHistory(*mPlotList[row - 1])));
-
-		wxString name(_T("d/dt(") + mGrid->GetCellValue(row, static_cast<int>(PlotListGrid::Column::Name)) + _T(")"));
-		AddCurve(std::move(newData), name);
-	}
+	AddModifiedCurves(selectedRows, CurveOperations::Derivative, _T("d/dt("), _T(")"));
 }
 
 //=============================================================================
@@ -1141,16 +903,7 @@ void GuiInterface::PlotDerivative(const wxArrayInt& selectedRows)
 //=============================================================================
 void GuiInterface::PlotIntegral(const wxArrayInt& selectedRows)
 {
-	// Create new dataset containing the integral of dataset and add it to the plot
-	ScopedUpdate update(*this);
-	for (const auto& row : selectedRows)
-	{
-		std::unique_ptr<Dataset2D> newData(std::make_unique<Dataset2D>(
-			DiscreteIntegral::ComputeTimeHistory(*mPlotList[row - 1])));
-
-		wxString name(_T("integral(") + mGrid->GetCellValue(row, static_cast<int>(PlotListGrid::Column::Name)) + _T(")"));
-		AddCurve(std::move(newData), name);
-	}
+	AddModifiedCurves(selectedRows, CurveOperations::Integral, _T("integral("), _T(")"));
 }
 
 //=============================================================================
@@ -1172,16 +925,7 @@ void GuiInterface::PlotIntegral(const wxArrayInt& selectedRows)
 //=============================================================================
 void GuiInterface::PlotRMS(const wxArrayInt& selectedRows)
 {
-	// Create new dataset containing the RMS of dataset and add it to the plot
-	ScopedUpdate update(*this);
-	for (const auto& row : selectedRows)
-	{
-		std::unique_ptr<Dataset2D> newData(std::make_unique<Dataset2D>(
-			RootMeanSquare::ComputeTimeHistory(*mPlotList[row - 1])));
-
-		wxString name(_T("RMS(") + mGrid->GetCellValue(row, static_cast<int>(PlotListGrid::Column::Name)) + _T(")"));
-		AddCurve(std::move(newData), name);
-	}
+	AddModifiedCurves(selectedRows, CurveOperations::RMS, _T("RMS("), _T(")"));
 }
 
 //=============================================================================
@@ -1203,15 +947,14 @@ void GuiInterface::PlotRMS(const wxArrayInt& selectedRows)
 //=============================================================================
 void GuiInterface::PlotFFT(const wxArrayInt& selectedRows)
 {
-	for (const auto& row : selectedRows)
+	for (const auto& curve : GetCurveIndices(selectedRows))
 	{
-		std::unique_ptr<Dataset2D> newData(GetFFTData(mPlotList[row - 1]));
+		std::unique_ptr<Dataset2D> newData(GetFFTData(mModel.GetDatasets()[curve]));
 		if (!newData)
 			continue;
 
-		wxString name(_T("FFT(") + mGrid->GetCellValue(row, static_cast<int>(PlotListGrid::Column::Name)) + _T(")"));
-		AddCurve(std::move(newData), name);
-		SetMarkerSize(mGrid->GetNumberRows() - 2, 0);
+		wxString name(_T("FFT(") + mModel.GetName(curve) + _T(")"));
+		AddFrequencyCurve(std::move(newData), name);
 	}
 }
 
@@ -1245,16 +988,10 @@ void GuiInterface::BitMask(const wxArrayInt& selectedRows)
 		return;
 	}
 
-	ScopedUpdate update(*this);
-	for (const auto& row : selectedRows)
+	AddModifiedCurves(selectedRows, [&bit](const Dataset2D& data)
 	{
-		std::unique_ptr<Dataset2D> newData(std::make_unique<Dataset2D>(
-			PlotMath::ApplyBitMask(*mPlotList[row - 1], bit)));
-
-		wxString name(mGrid->GetCellValue(row, static_cast<int>(PlotListGrid::Column::Name))
-			+ _T(", Bit ") + wxString::Format("%lu", bit));
-		AddCurve(std::move(newData), name);
-	}
+		return CurveOperations::BitMask(data, bit);
+	}, wxEmptyString, _T(", Bit ") + wxString::Format("%lu", bit));
 }
 
 //=============================================================================
@@ -1285,19 +1022,10 @@ void GuiInterface::TimeShift(const wxArrayInt& selectedRows)
 	if (!shiftText.ToDouble(&shift) || shift == 0.0)
 		return;
 
-	// Create new dataset containing the RMS of dataset and add it to the plot
-	ScopedUpdate update(*this);
-	for (const auto& row : selectedRows)
+	AddModifiedCurves(selectedRows, [&shift](const Dataset2D& data)
 	{
-		std::unique_ptr<Dataset2D> newData(
-			std::make_unique<Dataset2D>(*mPlotList[row - 1]));
-		newData->XShift(shift);
-
-		wxString name(mGrid->GetCellValue(row, static_cast<int>(PlotListGrid::Column::Name))
-			+ _T(", t = t0 + "));
-		name += shiftText;
-		AddCurve(std::move(newData), name);
-	}
+		return CurveOperations::TimeShift(data, shift);
+	}, wxEmptyString, _T(", t = t0 + ") + shiftText);
 }
 
 //=============================================================================
@@ -1323,17 +1051,10 @@ void GuiInterface::UnwrapData(const wxArrayInt& selectedRows)
 		return;
 
 	const double rolloverPoint(dialog.GetRolloverPoint());
-	ScopedUpdate update(*this);
-	for (const auto& row : selectedRows)
+	AddModifiedCurves(selectedRows, [&rolloverPoint](const Dataset2D& data)
 	{
-		std::unique_ptr<Dataset2D> newData(
-			std::make_unique<Dataset2D>(*mPlotList[row - 1]));
-		newData->UnwrapData(rolloverPoint);
-
-		wxString name(mGrid->GetCellValue(row, static_cast<int>(PlotListGrid::Column::Name))
-			+ _T(", Unwrapped at ") + wxString::Format(_T("%f"), rolloverPoint));
-		AddCurve(std::move(newData), name);
-	}
+		return CurveOperations::Unwrap(data, rolloverPoint);
+	}, wxEmptyString, _T(", Unwrapped at ") + wxString::Format(_T("%f"), rolloverPoint));
 }
 
 //=============================================================================
@@ -1359,17 +1080,10 @@ void GuiInterface::WrapData(const wxArrayInt& selectedRows)
 		return;
 
 	const double rolloverPoint(dialog.GetRolloverPoint());
-	ScopedUpdate update(*this);
-	for (const auto& row : selectedRows)
+	AddModifiedCurves(selectedRows, [&rolloverPoint](const Dataset2D& data)
 	{
-		std::unique_ptr<Dataset2D> newData(
-			std::make_unique<Dataset2D>(*mPlotList[row - 1]));
-		newData->WrapData(rolloverPoint);
-
-		wxString name(mGrid->GetCellValue(row, static_cast<int>(PlotListGrid::Column::Name))
-			+ _T(", Wrapped at ") + wxString::Format(_T("%f"), rolloverPoint));
-		AddCurve(std::move(newData), name);
-	}
+		return CurveOperations::Wrap(data, rolloverPoint);
+	}, wxEmptyString, _T(", Wrapped at ") + wxString::Format(_T("%f"), rolloverPoint));
 }
 
 //=============================================================================
@@ -1396,14 +1110,12 @@ void GuiInterface::FilterCurves(const wxArrayInt& selectedRows)
 		return;
 
 	// Create new dataset containing the FFT of dataset and add it to the plot
-	for (const auto& row : selectedRows)
+	for (const auto& curve : GetCurveIndices(selectedRows))
 	{
-		std::unique_ptr<Dataset2D> newData(std::make_unique<Dataset2D>(*mPlotList[row - 1]));
-
-		ApplyFilter(filterParameters, newData);
+		std::unique_ptr<Dataset2D> newData(ApplyFilter(filterParameters, mModel.GetData(curve)));
 
 		wxString name = FilterDialog::GetFilterNamePrefix(filterParameters)
-			+ _T(" (") + mGrid->GetCellValue(row, static_cast<int>(PlotListGrid::Column::Name)) + _T(")");
+			+ _T(" (") + mModel.GetName(curve) + _T(")");
 		AddCurve(std::move(newData), name);
 	}
 }
@@ -1444,95 +1156,12 @@ void GuiInterface::FitCurves(const wxArrayInt& selectedRows)
 	}
 
 	ScopedUpdate update(*this);
-	for (const auto& row : selectedRows)
+	for (const auto& curve : GetCurveIndices(selectedRows))
 	{
-		wxString name;
-		std::unique_ptr<Dataset2D> newData(GetCurveFitData(
-			order, mPlotList[row - 1], name, row));
-
-		AddCurve(std::move(newData), name);
+		CurveFit::PolynomialFit fit;
+		std::unique_ptr<Dataset2D> newData(CurveOperations::Fit(mModel.GetData(curve), order, fit));
+		AddCurve(std::move(newData), CurveOperations::GetFitName(fit, curve + 1));
 	}
-}
-
-//=============================================================================
-// Class:			GuiInterface
-// Function:		GetCurveFitData
-//
-// Description:		Fits a curve of the specified order to the specified data
-//					and returns a dataset containing the curve.
-//
-// Input Arguments:
-//		order	= const unsigned int&
-//		data	= const std::unique_ptr<const Dataset2D>&
-//		row		= const unsigned int&
-//
-// Output Arguments:
-//		name	= wxString&
-//
-// Return Value:
-//		std::unique_ptr<Dataset2D>
-//
-//=============================================================================
-std::unique_ptr<Dataset2D> GuiInterface::GetCurveFitData(const unsigned int &order,
-	const std::unique_ptr<const Dataset2D>& data, wxString &name, const unsigned int& row) const
-{
-	CurveFit::PolynomialFit fitData = CurveFit::DoPolynomialFit(*data, order);
-
-	std::unique_ptr<Dataset2D> newData(std::make_unique<Dataset2D>(*data));
-	unsigned int i;
-	for (i = 0; i < newData->GetNumberOfPoints(); ++i)
-		newData->GetY()[i] = CurveFit::EvaluateFit(newData->GetX()[i], fitData);
-
-	name = GetCurveFitName(fitData, row);
-
-	return newData;
-}
-
-//=============================================================================
-// Class:			GuiInterface
-// Function:		GetCurveFitName
-//
-// Description:		Determines an appropriate name for a curve fit dataset.
-//
-// Input Arguments:
-//		fitData	= const CurveFit::PolynomialFit&
-//		row		= const unsigned int& specifying the dataset ID that was fit
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		wxString indicating the name for the fit
-//
-//=============================================================================
-wxString GuiInterface::GetCurveFitName(const CurveFit::PolynomialFit &fitData,
-	const unsigned int &row) const
-{
-	wxString name, termString;
-	//name.Printf("Order %lu Fit([%i]), R^2 = %0.2f", order, row, fitData.rSquared);
-	name.Printf("Fit [%i] (R^2 = %0.2f): ", row, fitData.rSquared);
-
-	unsigned int i;
-	for (i = 0; i <= fitData.order; ++i)
-	{
-		if (i == 0)
-			termString.Printf("%1.2e", fitData.coefficients[i]);
-		else if (i == 1)
-			termString.Printf("%0.2ex", fabs(fitData.coefficients[i]));
-		else
-			termString.Printf("%0.2ex^%i", fabs(fitData.coefficients[i]), i);
-
-		if (i < fitData.order)
-		{
-			if (fitData.coefficients[i + 1] > 0.0)
-				termString.Append(_T(" + "));
-			else
-				termString.Append(_T(" - "));
-		}
-		name.Append(termString);
-	}
-
-	return name;
 }
 
 //=============================================================================
@@ -1669,73 +1298,34 @@ FilterParameters GuiInterface::DisplayFilterDialog()
 // Class:			GuiInterface
 // Function:		ApplyFilter
 //
-// Description:		Applies the specified filter to the specified dataset.
+// Description:		Applies the specified filter, and warns the user if the result may
+//					be inaccurate.
 //
 // Input Arguments:
 //		parameters	= const FilterParameters&
-//		data		= const std::unique_ptr<Dataset2D>&
+//		data		= const Dataset2D&
 //
 // Output Arguments:
 //		None
 //
 // Return Value:
-//		None
+//		std::unique_ptr<Dataset2D>
 //
 //=============================================================================
-void GuiInterface::ApplyFilter(const FilterParameters &parameters,
-	const std::unique_ptr<Dataset2D>& data)
+std::unique_ptr<Dataset2D> GuiInterface::ApplyFilter(const FilterParameters &parameters,
+	const Dataset2D& data)
 {
 	double factor;
 	if (!GetXAxisScalingFactor(factor))
 		wxMessageBox(_T("Warning:  Unable to identify X-axis units!  Cutoff frequency may be incorrect!"),
 			_T("Accuracy Warning"), wxICON_WARNING, mOwner);
 
-	if (!PlotMath::XDataConsistentlySpaced(*data))
+	if (!PlotMath::XDataConsistentlySpaced(data))
 		wxMessageBox(_T("Warning:  X-data is not consistently spaced.  Results may be unreliable."),
 			_T("Accuracy Warning"), wxICON_WARNING, mOwner);
 
-	std::unique_ptr<Filter> filter(GetFilter(
-		parameters, factor / data->GetAverageDeltaX(), data->GetY()[0]));
-
-	for (auto &y : data->GetY())
-		y = filter->Apply(y);
-
-	// For phaseless filter, re-apply the same filter backwards
-	if (parameters.phaseless)
-	{
-		data->Reverse();
-		filter->Initialize(data->GetY()[0]);
-		for (auto &y : data->GetY())
-			y = filter->Apply(y);
-		data->Reverse();
-	}
-}
-
-//=============================================================================
-// Class:			GuiInterface
-// Function:		GetFilter
-//
-// Description:		Returns a filter matching the specified parameters.
-//
-// Input Arguments:
-//		parameters		= const FilterParameters&
-//		sampleRate		= const double& [Hz]
-//		initialValue	= const double&
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		std::unique_ptr<Filter>
-//
-//=============================================================================
-std::unique_ptr<Filter> GuiInterface::GetFilter(const FilterParameters &parameters,
-	const double &sampleRate, const double &initialValue) const
-{
-	return std::make_unique<Filter>(sampleRate,
-		Filter::CoefficientsFromString(std::string(parameters.numerator.mb_str())),
-		Filter::CoefficientsFromString(std::string(parameters.denominator.mb_str())),
-		initialValue);
+	return CurveOperations::ApplyFilter(data, std::string(parameters.numerator.mb_str()),
+		std::string(parameters.denominator.mb_str()), parameters.phaseless, factor);
 }
 
 //=============================================================================
@@ -1756,61 +1346,8 @@ std::unique_ptr<Filter> GuiInterface::GetFilter(const FilterParameters &paramete
 //=============================================================================
 void GuiInterface::UpdateLegend()
 {
-	if (mUpdateDepth > 0)
-	{
-		mLegendUpdatePending = true;
-		return;
-	}
-
-	SetLegendContents();
-	mRenderer->UpdateDisplay();
-}
-
-//=============================================================================
-// Class:			GuiInterface
-// Function:		SetLegendContents
-//
-// Description:		Sends the current curve information to the legend.
-//
-// Input Arguments:
-//		None
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		None
-//
-//=============================================================================
-void GuiInterface::SetLegendContents()
-{
-	if (!mGrid)// TODO:  Eliminate need for this check
-		return;
-
-	double lineSize;
-	long markerSize;
-	std::vector<LibPlot2D::Legend::LegendEntryInfo> entries;
-	LibPlot2D::Legend::LegendEntryInfo info;
-	int i;
-	for (i = 1; i < mGrid->GetNumberRows(); ++i)
-	{
-		if (!CurveIsVisible(i - 1))
-			continue;
-
-		mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::LineSize)).ToDouble(&lineSize);
-		info.lineSize = lineSize;
-		info.color = LibPlot2D::Color(mGrid->GetCellBackgroundColour(i, static_cast<int>(PlotListGrid::Column::Color)));
-		info.text = mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Name));
-
-		mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::MarkerSize)).ToLong(&markerSize);
-		if (mRenderer->CurveMarkersVisible(i - 1))
-				info.markerSize = std::max(markerSize, 1L);
-		else
-			info.markerSize = markerSize;
-
-		entries.push_back(info);
-	}
-	mRenderer->UpdateLegend(entries);
+	if (mRenderer)
+		mRenderer->UpdateLegend();
 }
 
 //=============================================================================
@@ -1833,8 +1370,7 @@ void GuiInterface::SetLegendContents()
 GuiInterface::ScopedUpdate::ScopedUpdate(GuiInterface& guiInterface)
 	: mGuiInterface(guiInterface)
 {
-	if (mGuiInterface.mUpdateDepth++ == 0)
-		mGuiInterface.mRenderer->BeginUpdate();
+	mGuiInterface.mModel.BeginUpdate();
 }
 
 //=============================================================================
@@ -1856,67 +1392,7 @@ GuiInterface::ScopedUpdate::ScopedUpdate(GuiInterface& guiInterface)
 //=============================================================================
 GuiInterface::ScopedUpdate::~ScopedUpdate()
 {
-	if (--mGuiInterface.mUpdateDepth > 0)
-		return;
-
-	mGuiInterface.mRenderer->EndUpdate();
-
-	// Must be done after the plot is updated, because the legend contents depend on the axis limits
-	if (mGuiInterface.mLegendUpdatePending)
-	{
-		mGuiInterface.mLegendUpdatePending = false;
-		mGuiInterface.SetLegendContents();
-		mGuiInterface.mRenderer->Refresh();
-	}
-}
-
-//=============================================================================
-// Class:			GuiInterface
-// Function:		SetMarkerSize
-//
-// Description:		Sets the marker size for the specified curve.
-//
-// Input Arguments:
-//		curve	= const unsigned int&
-//		size	= const int&
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		None
-//
-//=============================================================================
-void GuiInterface::SetMarkerSize(const unsigned int &curve, const int &size)
-{
-	mGrid->SetCellValue(curve + 1, static_cast<int>(PlotListGrid::Column::MarkerSize), wxString::Format("%i", size));
-	UpdateCurveProperties(curve);
-}
-
-//=============================================================================
-// Class:			GuiInterface
-// Function:		UpdateCurveQuality
-//
-// Description:		Sets curve quality according to how many lines need to
-//					be rendered.
-//
-// Input Arguments:
-//		None
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		None
-//
-//=============================================================================
-void GuiInterface::UpdateCurveQuality()
-{
-	//if (mRenderer->GetTotalPointCount() > highQualityCurvePointLimit)
-		mRenderer->SetCurveQuality(LibPlot2D::PlotRenderer::CurveQuality::HighWrite);
-	/*else
-		mRenderer->SetCurveQuality(static_cast<PlotRenderer::CurveQuality>(
-		PlotRenderer::CurveQuality::HighStatic | PlotRenderer::CurveQuality::HighWrite));*/// TODO:  Fix this after line rendering is improved
+	mGuiInterface.mModel.EndUpdate();
 }
 
 //=============================================================================
@@ -2000,19 +1476,15 @@ std::unique_ptr<Dataset2D> GuiInterface::GetFFTData(
 		wxMessageBox(_T("Warning:  X-data is not consistently spaced.  Results may be unreliable."),
 			_T("Accuracy Warning"), wxICON_WARNING, mOwner);
 
-	std::unique_ptr<Dataset2D> newData(std::move(
-		FastFourierTransform::ComputeFFT([&dialog, &data, this]()
-	{
-		if (dialog.GetUseZoomedData())
-			return *GetXZoomedDataset(data);
-		else
-			return *data;
-	}(), dialog.GetFFTWindow(), dialog.GetWindowSize(), dialog.GetOverlap(),
-		dialog.GetSubtractMean())));
+	CurveOperations::FFTOptions options;
+	options.window = dialog.GetFFTWindow();
+	options.windowSize = dialog.GetWindowSize();
+	options.overlap = dialog.GetOverlap();
+	options.subtractMean = dialog.GetSubtractMean();
 
-	newData->MultiplyXData(factor);
-
-	return newData;
+	if (dialog.GetUseZoomedData())
+		return CurveOperations::FFT(*GetXZoomedDataset(data), options, factor);
+	return CurveOperations::FFT(*data, options, factor);
 }
 
 //=============================================================================
@@ -2035,23 +1507,7 @@ std::unique_ptr<Dataset2D> GuiInterface::GetFFTData(
 std::unique_ptr<Dataset2D> GuiInterface::GetXZoomedDataset(
 	const std::unique_ptr<const Dataset2D>& fullData) const
 {
-	unsigned int i, startIndex(0), endIndex(0);
-	while (startIndex < fullData->GetNumberOfPoints() &&
-		fullData->GetX()[startIndex] < mRenderer->GetXMin())
-		++startIndex;
-	endIndex = startIndex;
-	while (endIndex < fullData->GetNumberOfPoints() &&
-		fullData->GetX()[endIndex] < mRenderer->GetXMax())
-		++endIndex;
-
-	std::unique_ptr<Dataset2D> data(std::make_unique<Dataset2D>(endIndex - startIndex));
-	for (i = startIndex; i < endIndex; ++i)
-	{
-		data->GetX()[i - startIndex] = fullData->GetX()[i];
-		data->GetY()[i - startIndex] = fullData->GetY()[i];
-	}
-
-	return data;
+	return CurveOperations::CropX(*fullData, mRenderer->GetXMin(), mRenderer->GetXMax());
 }
 
 //=============================================================================
@@ -2072,25 +1528,17 @@ std::unique_ptr<Dataset2D> GuiInterface::GetXZoomedDataset(
 //=============================================================================
 void GuiInterface::ShowAppropriateXLabel()
 {
-	if (!mGrid)// TODO:  Eliminate need for this check
-		return;
-
 	// If the only visible curves are frequency plots, change the x-label
-	int i;
 	bool showFrequencyLabel(false);
-	for (i = 1; i < mGrid->GetNumberRows(); ++i)
+	for (unsigned int i = 0; i < mModel.GetCurveCount(); ++i)
 	{
-		if (mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Visible)).Cmp(_T("1")) == 0)
-		{
-			if (mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Name)).Mid(0, 3).CmpNoCase(_T("FFT")) == 0 ||
-				mGrid->GetCellValue(i, static_cast<int>(PlotListGrid::Column::Name)).Mid(0, 3).CmpNoCase(_T("FRF")) == 0)
-				showFrequencyLabel = true;
-			else
-			{
-				showFrequencyLabel = false;
-				break;
-			}
-		}
+		if (!mModel.GetStyle(i).visible)
+			continue;
+
+		const wxString prefix(mModel.GetName(i).Mid(0, 3));
+		showFrequencyLabel = prefix.CmpNoCase(_T("FFT")) == 0 || prefix.CmpNoCase(_T("FRF")) == 0;
+		if (!showFrequencyLabel)
+			break;
 	}
 
 	if (showFrequencyLabel)
@@ -2275,11 +1723,8 @@ bool GuiInterface::FindWrappedString(const wxString &s, wxString &contents,
 //=============================================================================
 void GuiInterface::SetXDataLabel(wxString label)
 {
-	mRenderer->SetXLabel(label);
-	if (!mGrid || mGrid->GetNumberRows() == 0)// TODO:  Eliminate need for this check
-		return;
-
-	mGrid->SetCellValue(0, static_cast<int>(PlotListGrid::Column::Name), label);
+	mShowingFrequencyLabel = false;
+	mModel.SetXLabel(label);
 }
 
 //=============================================================================
@@ -2304,6 +1749,7 @@ void GuiInterface::SetXDataLabel(const FileFormat &format)
 	{
 	case FileFormat::Frequency:
 		SetXDataLabel(_T("Frequency [Hz]"));
+		mShowingFrequencyLabel = true;
 		break;
 
 	default:
@@ -2332,48 +1778,7 @@ void GuiInterface::SetXDataLabel(const FileFormat &format)
 //=============================================================================
 void GuiInterface::UpdateCurveProperties(const unsigned int &index)
 {
-	if (!mGrid)// TODO:  Eliminate need for this check
-		return;
-
-	Color color;
-	color.Set(mGrid->GetCellBackgroundColour(index + 1, static_cast<int>(PlotListGrid::Column::Color)));
-	UpdateCurveProperties(index, color, CurveIsVisible(index), CurveIsOnRightAxis(index));
-}
-
-//=============================================================================
-// Class:			GuiInterface
-// Function:		UpdateCurveProperties
-//
-// Description:		Updates the specified curve properties to match the arguments.
-//
-// Input Arguments:
-//		index		= const unsigned int&
-//		color		= const Color&
-//		visible		= const bool&
-//		rightAxis	= const bool&
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		None
-//
-//=============================================================================
-void GuiInterface::UpdateCurveProperties(const unsigned int &index,
-	const Color &color, const bool &visible, const bool &rightAxis)
-{
-	if (!mGrid)// TODO:  Eliminate need for this check
-		return;
-
-	double lineSize;
-	long markerSize;
-	mGrid->GetCellValue(index + 1, static_cast<int>(PlotListGrid::Column::LineSize)).ToDouble(&lineSize);
-	mGrid->GetCellValue(index + 1, static_cast<int>(PlotListGrid::Column::MarkerSize)).ToLong(&markerSize);
-	mRenderer->SetCurveProperties(index, color, visible, rightAxis, lineSize, markerSize);
-
-	UpdateLegend();
-
-	mRenderer->SaveCurrentZoom();
+	mModel.SetStyle(index, CurveStyle(mModel.GetStyle(index)));
 }
 
 //=============================================================================
@@ -2436,8 +1841,7 @@ void GuiInterface::Paste()
 //=============================================================================
 bool GuiInterface::CurveIsVisible(const unsigned int& i) const
 {
-	const wxString visibilityValue(mGrid->GetCellValue(i + 1, static_cast<int>(PlotListGrid::Column::Visible)));
-	return !(visibilityValue.IsEmpty() || visibilityValue.Cmp(_T("0")) == 0);
+	return mModel.GetStyle(i).visible;
 }
 
 //=============================================================================
@@ -2459,8 +1863,7 @@ bool GuiInterface::CurveIsVisible(const unsigned int& i) const
 //=============================================================================
 bool GuiInterface::CurveIsOnRightAxis(const unsigned int& i) const
 {
-	const wxString rightAxisValue(mGrid->GetCellValue(i + 1, static_cast<int>(PlotListGrid::Column::RightAxis)));
-	return !(rightAxisValue.IsEmpty() || rightAxisValue.Cmp(_T("0")) == 0);
+	return mModel.GetStyle(i).rightAxis;
 }
 
 }// namespace LibPlot2D

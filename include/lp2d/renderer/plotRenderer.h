@@ -16,6 +16,7 @@
 #define PLOT_RENDERER_H_
 
 // Local headers
+#include "lp2d/model/plotModel.h"
 #include "lp2d/renderer/renderWindow.h"
 #include "lp2d/renderer/curveDrawer.h"
 #include "lp2d/renderer/primitives/legend.h"
@@ -33,6 +34,9 @@
 // wxWidgets forward declarations
 class wxString;
 
+/// Sent each time the plot is updated, after the cursor values are calculated.
+wxDECLARE_EVENT(CURSORS_UPDATED_EVENT, wxCommandEvent);
+
 namespace LibPlot2D
 {
 
@@ -44,7 +48,7 @@ class PlotCursor;
 class GuiInterface;
 
 /// Class for handling rendering of 2D plots.
-class PlotRenderer : public RenderWindow
+class PlotRenderer : public RenderWindow, public PlotModel::Observer
 {
 public:
 	/// Constructor.
@@ -177,19 +181,8 @@ public:
 		const bool &visible, const bool &rightAxis, const double &lineSize,
 		const int &markerSize);
 
-	/// Adds the specified curve to the list of rendered curves.  Internally
-	/// creates a PlotCurve object and adds it to this.
-	///
-	/// \param data Data set to add.
-	void AddCurve(const Dataset2D &data);
-
 	/// Removes all curves from the list.
 	void RemoveAllCurves();
-
-	/// Remvoes the specified curve from the list.
-	///
-	/// \param index Index of curve to remove.
-	void RemoveCurve(const unsigned int &index);
 
 	/// \name Autoscale methods.
 	/// @{
@@ -205,6 +198,9 @@ public:
 	///
 	/// \param entries Information about how to list the legend entries.
 	void UpdateLegend(const std::vector<Legend::LegendEntryInfo> &entries);
+
+	/// Updates the legend contents to match the visible curves.
+	void UpdateLegend();
 
 	/// Moves the legend to follow a change to the right margin.  Has no effect
 	/// unless the legend is positioned relative to the right side of the window.
@@ -416,9 +412,17 @@ private:
 	void UndoZoom();
 	bool ZoomChanged() const;
 
-	unsigned int mUpdateLockCount = 0;
+	// PlotModel::Observer methods
+	void CurveAdded(const unsigned int& index) override;
+	void CurveRemoved(const unsigned int& index) override;
+	void CurveChanged(const unsigned int& index) override;
+	void AxesChanged() override;
+	void UpdateFinished() override;
+
+	bool UpdateIsDeferred() const;
 	bool mUpdatePending = false;
 	bool mZoomSavePending = false;
+	bool mLegendUpdatePending = false;
 
 	bool mIgnoreNextMouseMove = false;
 	CurveQuality mCurveQuality = CurveQuality::AlwaysHigh;

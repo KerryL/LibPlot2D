@@ -67,6 +67,10 @@ public:
 	/// \returns The associated y-axis.
 	inline Axis* GetYAxis() { return mYAxis; }
 
+	/// Gets the data associated with this curve.
+	/// \returns The data associated with this curve.
+	inline const Dataset2D& GetData() const { return mData; }
+
 	/// Assignment operator overload.
 	///
 	/// \param plotCurve Curve to assign to this.
