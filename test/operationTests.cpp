@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <random>
 
 using namespace LibPlot2D;
 
@@ -90,20 +91,105 @@ TEST(FFTPeakIsAtCorrectFrequency)
 	}
 }
 
-TEST(FRFFollowsGainAndPhase)
+/// Creates random data sampled at 100 Hz.
+static std::vector<double> MakeNoise(const unsigned int& count, const unsigned int& seed)
+{
+	std::mt19937 generator(seed);
+	std::vector<double> y(count);
+	for (auto& value : y)
+		value = static_cast<double>(generator()) / 4294967296.0 - 0.5;
+	return y;
+}
+
+static std::unique_ptr<Dataset2D> MakeSampled(const std::vector<double>& y)
+{
+	std::vector<double> x;
+	for (unsigned int i = 0; i < y.size(); ++i)
+		x.push_back(0.01 * i);
+	return MakeDataset(x, y);
+}
+
+TEST(FRFAmplitudeIsGain)
 {
 	CurveOperations::FRFOptions options;
 	options.computePhase = true;
-	const auto input(MakeWave(12.5, 1.0, 1000.0));
-	const auto unity(CurveOperations::FRF(*input, *input, options, 1000.0));
-	const auto doubled(CurveOperations::FRF(*input, *MakeWave(12.5, 2.0, 1000.0), options, 1000.0));
-	CHECK(doubled.phase && !doubled.coherence);
+	for (const auto& gain : { 0.5, 1.0, 2.0 })
+	{
+		const auto response(CurveOperations::FRF(*MakeWave(12.5, 3.0, 1000.0),
+			*MakeWave(12.5, 3.0 * gain, 1000.0), options, 1000.0));
+		CHECK(response.phase && !response.coherence);
 
-	// Only changes are checked, because the reference amplitude depends on the input
-	const auto& x(doubled.amplitude->GetX());
-	const auto at(std::lower_bound(x.begin(), x.end(), 12.49) - x.begin());
-	CHECK_NEAR(doubled.amplitude->GetY()[at] - unity.amplitude->GetY()[at], 20.0 * log10(2.0), 0.01);
-	CHECK_NEAR(doubled.phase->GetY()[at], 0.0, 0.01);
+		const auto& x(response.amplitude->GetX());
+		const auto at(std::lower_bound(x.begin(), x.end(), 12.49) - x.begin());
+		CHECK_NEAR(x[at], 12.5, 1.0e-6);
+		CHECK_NEAR(response.amplitude->GetY()[at], 20.0 * log10(gain), 1.0e-6);
+		CHECK_NEAR(response.phase->GetY()[at], 0.0, 1.0e-6);
+	}
+}
+
+TEST(FRFDoesNotDependOnLengthOrOffset)
+{
+	for (const auto& count : { 1024, 5000, 16384 })
+	{
+		for (const auto& averages : { 1, 4, 7 })
+		{
+			auto input(MakeNoise(count, 1));
+			for (auto& y : input)
+				y += 10.0;
+			auto output(input);
+			for (auto& y : output)
+				y *= 0.1;
+
+			CurveOperations::FRFOptions options;
+			options.averages = averages;
+			options.computeCoherence = true;
+			const auto response(CurveOperations::FRF(*MakeSampled(input), *MakeSampled(output), options, 1.0));
+			for (const auto& y : response.amplitude->GetY())
+				CHECK_NEAR(y, -20.0, 1.0e-6);
+			for (const auto& y : response.coherence->GetY())
+				CHECK_NEAR(y, 1.0, 1.0e-6);
+			CHECK_NEAR(response.amplitude->GetX().back(), 50.0, 1.0e-6);// Half of the sample rate
+			CHECK(response.coherence->GetX() == response.amplitude->GetX());
+		}
+	}
+}
+
+TEST(FRFMatchesKnownSystem)
+{
+	// Average of two samples:  the gain is cos(pi * f / rate), and the phase is -pi * f / rate
+	const auto input(MakeNoise(32768, 2));
+	auto output(input);
+	for (unsigned int i = 1; i < input.size(); ++i)
+		output[i] = 0.5 * (input[i] + input[i - 1]);
+
+	CurveOperations::FRFOptions options;
+	options.averages = 16;
+	options.computePhase = true;
+	const auto response(CurveOperations::FRF(*MakeSampled(input), *MakeSampled(output), options, 1.0));
+	for (const auto& frequency : { 5.0, 20.0, 35.0 })
+	{
+		const auto& x(response.amplitude->GetX());
+		const auto at(std::lower_bound(x.begin(), x.end(), frequency) - x.begin());
+		CHECK_NEAR(response.amplitude->GetY()[at], 20.0 * log10(cos(pi * x[at] / 100.0)), 0.1);
+		CHECK_NEAR(response.phase->GetY()[at], -180.0 * x[at] / 100.0, 1.0);
+	}
+}
+
+TEST(CoherenceIsLowForUnrelatedSignals)
+{
+	CurveOperations::FRFOptions options;
+	options.averages = 16;
+	options.computeCoherence = true;
+	const auto response(CurveOperations::FRF(*MakeSampled(MakeNoise(32768, 3)),
+		*MakeSampled(MakeNoise(32768, 4)), options, 1.0));
+
+	double sum(0.0);
+	for (const auto& y : response.coherence->GetY())
+	{
+		CHECK(y >= 0.0 && y <= 1.0 + 1.0e-9);
+		sum += y;
+	}
+	CHECK(sum / response.coherence->GetNumberOfPoints() < 0.15);// Expected value is 1 / averages
 }
 
 TEST(LowPassFilterRemovesHighFrequency)

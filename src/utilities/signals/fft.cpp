@@ -14,14 +14,12 @@
 // Standard C++ headers
 #include <cmath>
 #include <algorithm>
-#include <numeric>
 
 // Local headers
 #include "lp2d/utilities/signals/fft.h"
 #include "lp2d/utilities/dataset2D.h"
 #include "lp2d/utilities/math/plotMath.h"
 #include "lp2d/utilities/signals/derivative.h"
-#include "lp2d/utilities/signals/rms.h"
 
 namespace LibPlot2D
 {
@@ -321,21 +319,15 @@ void FastFourierTransform::ComputeFRF(const Dataset2D &input,
 	Dataset2D rawFRF = ComplexDivide(crossPower, power);
 
 	const double sampleRate(1.0 / input.GetAverageDeltaX());// [Hz]
-	amplitude = ConvertDoubleSidedToSingleSided(GetAmplitudeData(rawFRF, sampleRate), false);
+	amplitude = ConvertDoubleSidedToSingleSided(GetMagnitudeData(rawFRF, sampleRate), false);
 	if (phase)
 		*phase = ConvertDoubleSidedToSingleSided(GetPhaseData(rawFRF, sampleRate, moduloPhase), false);
 	if (coherence)
-		*coherence = ConvertDoubleSidedToSingleSided(ComputeCoherence(input, output), false);
+		*coherence = ComputeCoherence(input, output, numberOfAverages, window);
 
-	// The best reference amplitude we can hope for is one which will give consistent results when
-	// this method is applied to responses from different inputs.  Because we aren't limiting input
-	// signals to constant-amplitude sine-based signals, we can't necessarily determine the amplitude
-	// in a way which will guarantee the same result for all inputs or when compared to similar
-	// approaches taken in other applications.
-	// TODO:  More rigorous way to determine the best approach?
-	const double averageInput( std::accumulate(input.GetY().cbegin(), input.GetY().cend(), 0.0) / input.GetNumberOfPoints());
-	const double referenceAmplitude(RootMeanSquare::ComputeTimeHistory(input).GetY().back() * sqrt(2.0) - averageInput);
-	ConvertAmplitudeToDecibels(amplitude, referenceAmplitude);
+	// The FRF is the ratio of the output to the input, so 0 dB means that the amplitudes are
+	// equal, and no other reference is required
+	ConvertAmplitudeToDecibels(amplitude);
 }
 
 //=============================================================================
@@ -399,8 +391,10 @@ Dataset2D FastFourierTransform::ComputePowerSpectrum(const Dataset2D &fft)
 // Description:		Computes the coherence function for the specified input/output.
 //
 // Input Arguments:
-//		input	= const Dataset2D&
-//		output	= const Dataset2D&
+//		input				= const Dataset2D&
+//		output				= const Dataset2D&
+//		numberOfAverages	= std::vector<double>::size_type
+//		window				= const WindowType&
 //
 // Output Arguments:
 //		None
@@ -410,30 +404,35 @@ Dataset2D FastFourierTransform::ComputePowerSpectrum(const Dataset2D &fft)
 //
 //=============================================================================
 Dataset2D FastFourierTransform::ComputeCoherence(const Dataset2D& input,
-	const Dataset2D& output)
+	const Dataset2D& output, std::vector<double>::size_type numberOfAverages,
+	const WindowType& window)
 {
 	assert(input.GetNumberOfPoints() == output.GetNumberOfPoints());
 
-	const unsigned int windowSize(static_cast<unsigned int>(
-		pow(2, GetMaxPowerOfTwo(input.GetNumberOfPoints()))));
+	unsigned int windowSize;
+	const double overlap(ComputeOverlap(windowSize, numberOfAverages, input.GetNumberOfPoints()));
 
-	Dataset2D fftIn(ComputeRawFFT(ChopSample(input, 0, windowSize, 0.0),
-		WindowType::Uniform));
-	Dataset2D fftOut(ComputeRawFFT(ChopSample(output, 0, windowSize, 0.0),
-		WindowType::Uniform));
+	Dataset2D crossPower(windowSize), inputPower(windowSize), outputPower(windowSize);
+	ZeroDataset(crossPower);
+	ZeroDataset(inputPower);
+	ZeroDataset(outputPower);
+	for (std::vector<double>::size_type i = 0; i < numberOfAverages; ++i)
+	{
+		const Dataset2D fftIn(ComputeRawFFT(ChopSample(input, i, windowSize, overlap), window));
+		const Dataset2D fftOut(ComputeRawFFT(ChopSample(output, i, windowSize, overlap), window));
 
-	Dataset2D crossPower(ComputeCrossPowerSpectrum(fftIn, fftOut));
-	Dataset2D inputPower(ComputePowerSpectrum(fftIn));
-	Dataset2D outputPower(ComputePowerSpectrum(fftOut));
+		crossPower = ComplexAdd(crossPower, ComputeCrossPowerSpectrum(fftIn, fftOut));
+		inputPower = ComplexAdd(inputPower, ComputePowerSpectrum(fftIn));
+		outputPower = ComplexAdd(outputPower, ComputePowerSpectrum(fftOut));
+	}
 
-	Dataset2D rawCoherence = ComplexDivide(ComplexPower(
-		ComplexMagnitude(crossPower), 2.0),
-		ComplexMultiply(inputPower, outputPower));
-	rawCoherence = ConvertDoubleSidedToSingleSided(rawCoherence);
+	// Sums can be used instead of averages, because the number of averages cancels
+	const Dataset2D rawCoherence(ComplexDivide(
+		ComplexPower(ComplexMagnitude(crossPower), 2.0),
+		ComplexMultiply(inputPower, outputPower)));
 
-	double sampleRate = 1.0 / input.GetAverageDeltaX();// [Hz]
-
-	return GetAmplitudeData(rawCoherence, sampleRate);
+	const double sampleRate(1.0 / input.GetAverageDeltaX());// [Hz]
+	return ConvertDoubleSidedToSingleSided(GetMagnitudeData(rawCoherence, sampleRate), false);
 }
 
 //=============================================================================
@@ -648,8 +647,7 @@ Dataset2D FastFourierTransform::ConvertDoubleSidedToSingleSided(const Dataset2D 
 //					This MUST be done AFTER converting to single-sided spectrum.
 //
 // Input Arguments:
-//		fft					= Dataset2D&
-//		referenceAmplitude	= const double&
+//		fft		= Dataset2D&
 //
 // Output Arguments:
 //		None
@@ -658,10 +656,10 @@ Dataset2D FastFourierTransform::ConvertDoubleSidedToSingleSided(const Dataset2D 
 //		None
 //
 //=============================================================================
-void FastFourierTransform::ConvertAmplitudeToDecibels(Dataset2D &fft, const double& referenceAmplitude)
+void FastFourierTransform::ConvertAmplitudeToDecibels(Dataset2D &fft)
 {
 	for (auto& y : fft.GetY())
-		y = 20.0 * log10(y / referenceAmplitude);
+		y = 20.0 * log10(y);
 }
 
 //=============================================================================
@@ -709,12 +707,40 @@ void FastFourierTransform::PopulateFrequencyData(Dataset2D &data,
 Dataset2D FastFourierTransform::GetAmplitudeData(const Dataset2D &rawFFT,
 	const double &sampleRate)
 {
-	Dataset2D data(rawFFT);
+	Dataset2D data(GetMagnitudeData(rawFFT, sampleRate));
+	data /= static_cast<double>(data.GetNumberOfPoints());
+
+	return data;
+}
+
+//=============================================================================
+// Class:			FastFourierTransform
+// Function:		GetMagnitudeData
+//
+// Description:		Computes the magnitude vs. frequency from the raw complex data
+//					without scaling by the number of points.  This is appropriate
+//					for ratios of spectra.
+//
+// Input Arguments:
+//		rawData		= const Dataset2D&
+//		sampleRate	= const double& [Hz]
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		Dataset2D
+//
+//=============================================================================
+Dataset2D FastFourierTransform::GetMagnitudeData(const Dataset2D &rawData,
+	const double &sampleRate)
+{
+	Dataset2D data(rawData);
 	PopulateFrequencyData(data, sampleRate);
 
 	for (std::vector<double>::size_type i = 0; i < data.GetNumberOfPoints(); ++i)
-		data.GetY()[i] = sqrt(rawFFT.GetX()[i] * rawFFT.GetX()[i]
-		+ rawFFT.GetY()[i] * rawFFT.GetY()[i]) / rawFFT.GetNumberOfPoints();
+		data.GetY()[i] = sqrt(rawData.GetX()[i] * rawData.GetX()[i]
+		+ rawData.GetY()[i] * rawData.GetY()[i]);
 
 	return data;
 }

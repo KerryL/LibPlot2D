@@ -85,7 +85,8 @@ public:
 	/// \param moduloPhase      Indicates whether or not the phase data should
 	///                         be limited to +/-180 deg
 	/// \param [out] amplitude  Data set containing the FRF amplitude data
-	///                         <b>[decibels]</b>.
+	///                         <b>[decibels]</b>.  0 dB means that the output
+	///                         amplitude is equal to the input amplitude.
 	/// \param [out] phase      Data set containing the FRF phase data
 	///                         <b>[degrees]</b>.
 	/// \param [out] coherence  Data set containing the FRF coherence data
@@ -101,11 +102,15 @@ public:
 	///
 	/// \param input  Input signal time history.
 	/// \param output Output signal time history.
+	/// \param numberOfAverages Number of windows to average.  Without averaging,
+	///                         coherence is always 1.
+	/// \param window           Window function to be applied.
 	///
 	/// \return The processed coherence vs. frequency information
 	///         <b>[unitless]</b>.
 	static Dataset2D ComputeCoherence(const Dataset2D& input,
-		const Dataset2D& output);
+		const Dataset2D& output, std::vector<double>::size_type numberOfAverages,
+		const WindowType& window);
 
 	/// Returns the number of averages to be used given the specified window
 	/// parameters.
@@ -170,11 +175,12 @@ private:
 
 	static void AddToAverage(Dataset2D &average, const Dataset2D &data, const std::vector<double>::size_type &count);
 
-	static void ConvertAmplitudeToDecibels(Dataset2D &fft, const double& referenceAmplitude);
+	static void ConvertAmplitudeToDecibels(Dataset2D &fft);
 
 	static void PopulateFrequencyData(Dataset2D &data, const double &sampleRate);
 
 	static Dataset2D GetAmplitudeData(const Dataset2D &rawFFT, const double &sampleRate);
+	static Dataset2D GetMagnitudeData(const Dataset2D &rawData, const double &sampleRate);
 
 	static Dataset2D GetPhaseData(const Dataset2D &rawFFT, const double &sampleRate, const bool &moduloPhase);
 
