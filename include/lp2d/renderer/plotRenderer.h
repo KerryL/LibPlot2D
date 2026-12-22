@@ -203,7 +203,18 @@ public:
 	/// \param entries Information about how to list the legend entries.
 	void UpdateLegend(const std::vector<Legend::LegendEntryInfo> &entries);
 
-	void UpdateDisplay();///< Updates the rendered scene.
+	/// Updates the plot and requests a repaint.  The repaint is performed when
+	/// pending events are processed, so several updates result in one render.
+	/// Call wxWindow::Update() afterward if an immediate repaint is required.
+	void UpdateDisplay();
+
+	/// \name Methods for combining multiple changes into a single update.
+	/// @{
+
+	void BeginUpdate();///< Defers updates until the matching EndUpdate().
+	void EndUpdate();///< Performs any updates deferred since BeginUpdate().
+
+	/// @}
 
 	/// Gets the value at which the cursor intersects the x-axis.
 	/// \returns The value at which the cursor intersects the x-axis.
@@ -361,7 +372,7 @@ private:
 	ZoomBox *mZoomBox;
 	PlotCursor *mLeftCursor;
 	PlotCursor *mRightCursor;
-	Legend *mLegend;
+	Legend *mLegend = nullptr;
 
 	bool mDraggingLeftCursor = false;
 	bool mDraggingRightCursor = false;
@@ -414,6 +425,10 @@ private:
 	std::stack<Zoom> mZoom;
 	void UndoZoom();
 	bool ZoomChanged() const;
+
+	unsigned int mUpdateLockCount = 0;
+	bool mUpdatePending = false;
+	bool mZoomSavePending = false;
 
 	bool mIgnoreNextMouseMove = false;
 	CurveQuality mCurveQuality = CurveQuality::AlwaysHigh;

@@ -190,6 +190,9 @@ private:
 	std::vector<std::pair<double, double>> BuildBorderPoints() const;
 	void BuildSampleLines();
 	void ConfigureVertexArray(Primitive::BufferInfo& buffer) const;
+	unsigned int GetEntrySpacing() const;
+	unsigned int GetSampleLength() const;
+
 	void RequiresRedraw();
 };
 

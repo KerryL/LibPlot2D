@@ -72,11 +72,11 @@ void Axis::Update(const unsigned int& i)
 {
 	if (i == 0)// Axis and ticks
 	{
-		mAxisLines.SetWidth(1.0);
+		mAxisLines.SetWidth(mRenderWindow.GetThinLineWidth());
 		mAxisLines.SetLineColor(mColor);
 		mAxisLines.SetBackgroundColorForAlphaFade();
 
-		mGridLines.SetWidth(1.0);
+		mGridLines.SetWidth(mRenderWindow.GetThinLineWidth());
 		mGridLines.SetLineColor(mGridColor);
 		mGridLines.SetBackgroundColorForAlphaFade();
 
@@ -394,6 +394,7 @@ void Axis::DrawHorizontalTicks(const unsigned int &count, const int &mainAxisLoc
 {
 	int insideTick, outsideTick, sign;
 	InitializeTickParameters(insideTick, outsideTick, sign);
+	const int tickSize(mRenderWindow.ScalePixels(mTickSize));
 
 	unsigned int tick;
 	for (tick = 0; tick < count; ++tick)
@@ -403,8 +404,8 @@ void Axis::DrawHorizontalTicks(const unsigned int &count, const int &mainAxisLoc
 			location >= mRenderWindow.GetSize().GetWidth() - mMaxAxis->GetOffsetFromWindowEdge())
 			continue;
 
-		mAxisPoints.push_back(std::make_pair(location, static_cast<double>(mainAxisLocation - mTickSize * outsideTick * sign)));
-		mAxisPoints.push_back(std::make_pair(location, static_cast<double>(mainAxisLocation + mTickSize * insideTick * sign)));
+		mAxisPoints.push_back(std::make_pair(location, static_cast<double>(mainAxisLocation - tickSize * outsideTick * sign)));
+		mAxisPoints.push_back(std::make_pair(location, static_cast<double>(mainAxisLocation + tickSize * insideTick * sign)));
 	}
 }
 
@@ -466,6 +467,7 @@ void Axis::DrawVerticalTicks(const unsigned int &count, const int &mainAxisLocat
 {
 	int insideTick, outsideTick, sign;
 	InitializeTickParameters(insideTick, outsideTick, sign);
+	const int tickSize(mRenderWindow.ScalePixels(mTickSize));
 
 	unsigned int tick;
 	for (tick = 0; tick < count; ++tick)
@@ -475,8 +477,8 @@ void Axis::DrawVerticalTicks(const unsigned int &count, const int &mainAxisLocat
 			location >= mRenderWindow.GetSize().GetHeight() - mMaxAxis->GetOffsetFromWindowEdge())
 			continue;
 
-		mAxisPoints.push_back(std::make_pair(static_cast<double>(mainAxisLocation - mTickSize * outsideTick * sign), location));
-		mAxisPoints.push_back(std::make_pair(static_cast<double>(mainAxisLocation + mTickSize * insideTick * sign), location));
+		mAxisPoints.push_back(std::make_pair(static_cast<double>(mainAxisLocation - tickSize * outsideTick * sign), location));
+		mAxisPoints.push_back(std::make_pair(static_cast<double>(mainAxisLocation + tickSize * insideTick * sign), location));
 	}
 }
 

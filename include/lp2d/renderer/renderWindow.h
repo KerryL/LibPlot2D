@@ -234,6 +234,36 @@ public:
 	/// Applies a small shift to the modelview matrix to enable exact
 	/// pixelization.
 	void ShiftForExactPixelization();
+
+	/// Applies the shift used for exact pixelization to the specified matrix.
+	///
+	/// \param m [in,out] Matrix to shift.
+	static void ShiftForExactPixelization(Eigen::Matrix4d& m);
+
+	/// \name Display scaling methods
+	/// All fixed on-screen sizes (fonts, line widths, margins, etc.) are
+	/// specified for a standard (96 DPI) display, and must be scaled before
+	/// use.  The scale is 1.0 unless the application is DPI-aware.
+	/// @{
+
+	/// Gets the size of a display-independent pixel.
+	/// \returns Physical pixels per display-independent pixel.
+	double GetDisplayScale() const { return mDisplayScale; }
+
+	/// Scales the specified size, rounding to the nearest whole pixel.
+	///
+	/// \param size Size in display-independent pixels.
+	///
+	/// \returns Size in physical pixels.
+	int ScalePixels(const double& size) const;
+
+	/// Gets the width to use for axes, gridlines and other thin lines.  Always
+	/// a whole number of pixels to ensure that these lines are crisp.
+	/// \returns Line width in physical pixels.
+	double GetThinLineWidth() const;
+
+	/// @}
+
 	void UseDefaultProgram();///< Sets the default program as active.
 	void UseProgram(const unsigned int& program);///< Sets the specified program as active.
 
@@ -534,6 +564,9 @@ private:
 	// End event handlers-------------------------------------------------
 
 	void Render();
+	bool DrawScene();
+
+	const double mDisplayScale = FromDIP(960) / 960.0;// Large argument minimizes rounding error
 
 	// Performs the computations and transformations associated with the
 	// specified interaction

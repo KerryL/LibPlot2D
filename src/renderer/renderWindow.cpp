@@ -32,6 +32,8 @@
 // Standard C++ headers
 #include <vector>
 #include <algorithm>
+#include <cassert>
+#include <cmath>
 #include <iostream>
 #include <typeinfo>
 
@@ -202,13 +204,14 @@ RenderWindow::~RenderWindow()
 //=============================================================================
 void RenderWindow::FreeOpenGLObjects()
 {
+	// Need to ensure the proper context is active when OpenGL objects are freed
+	std::lock_guard<std::mutex> lock(renderMutex);
+	MakeCurrent();
+
 	for (auto& s : mShaders)
 		glDeleteProgram(s.programId);
 	mShaders.clear();
 
-	// Need to ensure the proper context is active when OpenGL objects are freed
-	std::lock_guard<std::mutex> lock(renderMutex);
-	MakeCurrent();
 	mPrimitiveList.Clear();
 }
 
@@ -314,24 +317,60 @@ void RenderWindow::SetViewportCount(const unsigned int& count)
 //=============================================================================
 void RenderWindow::Render()
 {
-	if (!GetContext() || !IsShownOnScreen())
-		return;
-
-	const unsigned int shaderCount(mShaders.size());
-
 	{
 		std::lock_guard<std::mutex> lock(renderMutex);
+		if (!DrawScene())
+			return;
 
-		SetCurrent(*mContext);
-		wxPaintDC(this);
+		SwapBuffers();// TODO:  Memory leak here?
+	}
 
-		assert(!GLHasError());
+	if (mRenderedEvent)
+	{
+		wxCommandEvent event(RENDERED_EVENT, GetId());
+		event.SetEventObject(this);
+		ProcessWindowEvent(event);
+	}
+
+	assert(!GLHasError());
+}
+
+//=============================================================================
+// Class:			RenderWindow
+// Function:		DrawScene
+//
+// Description:		Draws the scene to the back buffer, without swapping buffers.
+//					Caller must hold renderMutex.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		bool, true if the scene was drawn
+//
+//=============================================================================
+bool RenderWindow::DrawScene()
+{
+	if (!IsShownOnScreen() || !GetContext())
+		return false;
+
+	SetCurrent(*mContext);
+	assert(!GLHasError());
+
+	// If shaders are added mid-render, we need to re-render to ensure everything gets displayed
+	size_t shaderCount;
+	do
+	{
+		shaderCount = mShaders.size();
 
 		if (!mGlewInitialized)
 		{
 			glewExperimental = GL_TRUE;
 			if (glewInit() != GLEW_OK)
-				return;
+				return false;
 
 			// According to https://www.khronos.org/opengl/wiki/OpenGL_Loading_Library, glewInit() may cause
 			// OpenGL error GL_INVALID_ENUM (which we observe) even if everything is actually OK.
@@ -414,22 +453,9 @@ void RenderWindow::Render()
 
 			lastViewportConfigured = viewport;
 		}
+	} while (mShaders.size() != shaderCount);
 
-		SwapBuffers();// TODO:  Memory leak here?
-	}
-
-	// If shaders are added mid-render, we need to re-render to ensure everything gets displayed
-	if (mShaders.size() != shaderCount)
-		Render();
-
-	if (mRenderedEvent)
-	{
-		wxCommandEvent event(RENDERED_EVENT, GetId());
-		event.SetEventObject(this);
-		ProcessWindowEvent(event);
-	}
-
-	assert(!GLHasError());
+	return true;
 }
 
 //=============================================================================
@@ -477,7 +503,8 @@ void RenderWindow::GetGLInfo()
 //=============================================================================
 void RenderWindow::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
-    Render();
+	wxPaintDC dc(this);// Required in every paint handler, even if we do not render
+	Render();
 }
 
 //=============================================================================
@@ -585,6 +612,10 @@ bool RenderWindow::RemoveActor(Primitive *toRemove)
 	{
 		if (toRemove == mPrimitiveList[i].get())
 		{
+			// OpenGL objects are freed along with the primitive, so our context must be active
+			if (mGlewInitialized)
+				MakeCurrent();
+
 			mPrimitiveList.Remove(i);
 			return true;
 		}
@@ -1329,6 +1360,11 @@ wxImage RenderWindow::GetImage() const
 {
 	unsigned int height = GetSize().GetHeight();
 	unsigned int width = GetSize().GetWidth();
+
+	// Repaints are deferred and the back buffer is undefined after a swap, so
+	// draw the current scene here to ensure we don't read a stale image
+	std::lock_guard<std::mutex> lock(renderMutex);
+	const_cast<RenderWindow*>(this)->DrawScene();
 
 	GLubyte *imageBuffer = (GLubyte*)malloc(width * height * sizeof(GLubyte) * 3);
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -2076,6 +2112,48 @@ void RenderWindow::UseProgram(const unsigned int& program)
 
 //=============================================================================
 // Class:			RenderWindow
+// Function:		ScalePixels
+//
+// Description:		Scales the size according to the display resolution.
+//
+// Input Arguments:
+//		size	= const double& [display-independent pixels]
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		int [physical pixels]
+//
+//=============================================================================
+int RenderWindow::ScalePixels(const double& size) const
+{
+	return static_cast<int>(std::lround(size * mDisplayScale));
+}
+
+//=============================================================================
+// Class:			RenderWindow
+// Function:		GetThinLineWidth
+//
+// Description:		Returns width to use for axes, gridlines, etc.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		double [physical pixels]
+//
+//=============================================================================
+double RenderWindow::GetThinLineWidth() const
+{
+	return std::max(1.0, floor(mDisplayScale));
+}
+
+//=============================================================================
+// Class:			RenderWindow
 // Function:		ShiftForExactPixelization
 //
 // Description:		Applies shift trick to enabled exact pixelization.
@@ -2092,8 +2170,28 @@ void RenderWindow::UseProgram(const unsigned int& program)
 //=============================================================================
 void RenderWindow::ShiftForExactPixelization()
 {
-	Translate(mModelviewMatrix,
-		Eigen::Vector3d(mExactPixelShift, mExactPixelShift, 0.0));
+	ShiftForExactPixelization(mModelviewMatrix);
+}
+
+//=============================================================================
+// Class:			RenderWindow
+// Function:		ShiftForExactPixelization
+//
+// Description:		Applies shift trick to the specified matrix.
+//
+// Input Arguments:
+//		m	= Eigen::Matrix4d&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void RenderWindow::ShiftForExactPixelization(Eigen::Matrix4d& m)
+{
+	Translate(m, Eigen::Vector3d(mExactPixelShift, mExactPixelShift, 0.0));
 }
 
 //=============================================================================

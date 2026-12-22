@@ -114,7 +114,7 @@ void MultiChoiceDialog::CreateControls(const wxString& message, const wxArrayStr
 	headerSizer->Add(mFilterText, 0, wxLEFT, 5);
 
 	mChoiceListBox = new wxCheckListBox(this, wxID_ANY, wxDefaultPosition,
-		wxSize(400, ComputeListBoxHeight(choices)), choices, wxLB_ALWAYS_SB);
+		wxSize(FromDIP(400), ComputeListBoxHeight(choices)), choices, wxLB_ALWAYS_SB);
 	SetAllChoices(true);
 	mainSizer->Add(mChoiceListBox, 1, wxALL | wxEXPAND, 10);
 
@@ -153,8 +153,8 @@ void MultiChoiceDialog::CreateControls(const wxString& message, const wxArrayStr
 int MultiChoiceDialog::ComputeListBoxHeight(const wxArrayString& choices) const
 {
 	const double factor(0.6);
-	int value(choices.Count() * 20);
-	return std::min(std::max(200, value), static_cast<int>(wxGetClientDisplayRect().GetHeight() * factor));
+	int value(choices.Count() * FromDIP(20));
+	return std::min(std::max(FromDIP(200), value), static_cast<int>(wxGetClientDisplayRect().GetHeight() * factor));
 }
 
 //=============================================================================

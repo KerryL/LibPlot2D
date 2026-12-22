@@ -216,10 +216,6 @@ public:
 	///          axis.
 	unsigned int GetVerticalAxisOffset(const bool &withLabel) const;
 
-	/// Sets a flag indicating that the plot area size needs to be updated
-	/// during the next render cycle.
-	inline void UpdatePlotAreaSize() { mNeedScissorUpdate = true; }
-
 	/// Gets the file name for the TrueType font file used to render axis text.
 	/// \returns The file name for the axis font.
 	inline std::string GetAxisFont() const { return mFontFileName; }
@@ -264,8 +260,6 @@ private:
 	double mXMajorResolution;
 	double mYLeftMajorResolution;
 	double mYRightMajorResolution;
-
-	bool mNeedScissorUpdate = true;
 
 	// The actual plot objects
 	std::vector<PlotCurve*> mPlotList;
@@ -319,8 +313,6 @@ private:
 	void ResetOriginalLimits();
 	void MatchYAxes();
 	double GetFirstValidValue(const std::vector<double>& data) const;
-
-	void UpdateScissorArea() const;
 
 	static double GetAxisUnitsPerPixel(const Axis* axis);
 	static void ForceEqualScaling(const Axis* refAxis, const Axis* targetAxis,

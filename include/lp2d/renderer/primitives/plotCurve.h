@@ -108,6 +108,9 @@ private:
 	bool PointIsValid(const unsigned int &i) const;
 
 	void BuildMarkers();
+	bool mMarkersBuilt = false;
+
+	void SetScissorArea() const;
 
 	enum class RangeSize
 	{

@@ -329,7 +329,7 @@ bool PlotMath::XDataConsistentlySpaced(const Dataset2D &data,
 //=============================================================================
 double PlotMath::GetAverageXSpacing(const Dataset2D &data)
 {
-	return data.GetX().back() / (data.GetNumberOfPoints() - 1.0);
+	return (data.GetX().back() - data.GetX().front()) / (data.GetNumberOfPoints() - 1.0);
 }
 
 //=============================================================================

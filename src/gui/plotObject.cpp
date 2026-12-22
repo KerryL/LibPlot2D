@@ -164,13 +164,16 @@ void PlotObject::InitializeFonts()
 		return;
 	}
 
-	mFontFileName = fontFile.ToStdString();
-	mAxisBottom->InitializeFonts(mFontFileName, 12);
-	//mAxisTop->InitializeFonts(mFontFileName, 12);// No tick labels for top axis
-	mAxisLeft->InitializeFonts(mFontFileName, 12);
-	mAxisRight->InitializeFonts(mFontFileName, 12);
+	const double axisFontSize(12.0 * mRenderer.GetDisplayScale());
+	const double titleFontSize(18.0 * mRenderer.GetDisplayScale());
 
-	mTitleObject->InitializeFonts(mFontFileName, 18);
+	mFontFileName = fontFile.ToStdString();
+	mAxisBottom->InitializeFonts(mFontFileName, axisFontSize);
+	//mAxisTop->InitializeFonts(mFontFileName, axisFontSize);// No tick labels for top axis
+	mAxisLeft->InitializeFonts(mFontFileName, axisFontSize);
+	mAxisRight->InitializeFonts(mFontFileName, axisFontSize);
+
+	mTitleObject->InitializeFonts(mFontFileName, titleFontSize);
 }
 
 //=============================================================================
@@ -548,12 +551,6 @@ void PlotObject::FormatPlot()
 	ResetOriginalLimits();
 	ApplyRangeLimits(xMinor, xMajor, yLeftMinor, yLeftMajor, yRightMinor, yRightMajor);
 	UpdateLimitValues();
-
-	if (mNeedScissorUpdate)
-	{
-		UpdateScissorArea();
-		mNeedScissorUpdate = false;
-	}
 }
 
 //=============================================================================
@@ -604,9 +601,9 @@ void PlotObject::FormatAxesBasics()
 unsigned int PlotObject::GetHorizontalAxisOffset(const bool &withLabel) const
 {
 	if (withLabel)
-		return mHorizontalOffsetWithLabel;
+		return mRenderer.ScalePixels(mHorizontalOffsetWithLabel);
 
-	return mHorizontalOffsetWithoutLabel;
+	return mRenderer.ScalePixels(mHorizontalOffsetWithoutLabel);
 }
 
 //=============================================================================
@@ -629,9 +626,9 @@ unsigned int PlotObject::GetHorizontalAxisOffset(const bool &withLabel) const
 unsigned int PlotObject::GetVerticalAxisOffset(const bool &withLabel) const
 {
 	if (withLabel)
-		return mVerticalOffsetWithLabel;
+		return mRenderer.ScalePixels(mVerticalOffsetWithLabel);
 
-	return mVerticalOffsetWithoutLabel;
+	return mRenderer.ScalePixels(mVerticalOffsetWithoutLabel);
 }
 
 //=============================================================================
@@ -653,14 +650,14 @@ unsigned int PlotObject::GetVerticalAxisOffset(const bool &withLabel) const
 void PlotObject::UpdateAxesOffsets()
 {
 	if (mAxisBottom->GetLabel().IsEmpty())
-		mAxisBottom->SetOffsetFromWindowEdge(mHorizontalOffsetWithoutLabel);
+		mAxisBottom->SetOffsetFromWindowEdge(GetHorizontalAxisOffset(false));
 	else
-		mAxisBottom->SetOffsetFromWindowEdge(mHorizontalOffsetWithLabel);
+		mAxisBottom->SetOffsetFromWindowEdge(GetHorizontalAxisOffset(true));
 
 	if (mAxisTop->GetLabel().IsEmpty())
-		mAxisTop->SetOffsetFromWindowEdge(mHorizontalOffsetWithoutLabel);
+		mAxisTop->SetOffsetFromWindowEdge(GetHorizontalAxisOffset(false));
 	else
-		mAxisTop->SetOffsetFromWindowEdge(mHorizontalOffsetWithLabel);
+		mAxisTop->SetOffsetFromWindowEdge(GetHorizontalAxisOffset(true));
 
 	// This works OK when a title is added after the plot is visible, but if a title
 	// is added when the plot is first created, the call to mTitleObject->GetTextHeight()
@@ -675,28 +672,23 @@ void PlotObject::UpdateAxesOffsets()
 			+ mTitleObject->GetTextHeight());*/
 
 	if (mAxisLeft->GetLabel().IsEmpty())
-		mAxisLeft->SetOffsetFromWindowEdge(mVerticalOffsetWithoutLabel);
+		mAxisLeft->SetOffsetFromWindowEdge(GetVerticalAxisOffset(false));
 	else
-		mAxisLeft->SetOffsetFromWindowEdge(mVerticalOffsetWithLabel);
+		mAxisLeft->SetOffsetFromWindowEdge(GetVerticalAxisOffset(true));
 
-	const auto originalRightOffset(mAxisRight->GetOffsetFromWindowEdge());
 	if (mRightUsed)
 	{
 		mAxisRight->SetTickStyle(mAxisLeft->GetTickStyle());
 		if (mAxisRight->GetLabel().IsEmpty())
-			mAxisRight->SetOffsetFromWindowEdge(mVerticalOffsetWithoutLabel);
+			mAxisRight->SetOffsetFromWindowEdge(GetVerticalAxisOffset(false));
 		else
-			mAxisRight->SetOffsetFromWindowEdge(mVerticalOffsetWithLabel);
+			mAxisRight->SetOffsetFromWindowEdge(GetVerticalAxisOffset(true));
 	}
 	else
 	{
 		mAxisRight->SetTickStyle(Axis::TickStyle::NoTicks);
-		mAxisRight->SetOffsetFromWindowEdge(mVerticalOffsetWithoutScale);
+		mAxisRight->SetOffsetFromWindowEdge(mRenderer.ScalePixels(mVerticalOffsetWithoutScale));
 	}
-
-	// Necessary to ensure rendered plot stays within the proper bounds
-	if (originalRightOffset != mAxisRight->GetOffsetFromWindowEdge())
-		mNeedScissorUpdate = true;
 }
 
 //=============================================================================
@@ -1324,6 +1316,22 @@ void PlotObject::UpdateLimitValues()
 
 	mYRightMin = mAxisRight->GetPrecisionLimitedMinimum();
 	mYRightMax = mAxisRight->GetPrecisionLimitedMaximum();
+
+	// The tick labels are drawn using the rounded limits, so the axes (and
+	// therefore the gridlines and curves) must use the same values
+	const auto applyLimits([](Axis* axis, const double& min, const double& max)
+	{
+		if (max > min)
+		{
+			axis->SetMinimum(min);
+			axis->SetMaximum(max);
+		}
+	});
+
+	applyLimits(mAxisBottom, mXMin, mXMax);
+	applyLimits(mAxisTop, mXMin, mXMax);
+	applyLimits(mAxisLeft, mYLeftMin, mYLeftMax);
+	applyLimits(mAxisRight, mYRightMin, mYRightMax);
 }
 
 //=============================================================================
@@ -1505,7 +1513,7 @@ void PlotObject::RoundMinMax(double &min, double &max, const double &tickSpacing
 double PlotObject::ComputeMinorResolution(const double &min, const double &max,
 	const double &majorResolution, const double &axisLength) const
 {
-	const double idealDensity(1.0 / 30.0);// gridlines per pixel
+	const double idealDensity(1.0 / (30.0 * mRenderer.GetDisplayScale()));// gridlines per pixel
 	unsigned int lines = idealDensity * axisLength;
 	double minorResolution = (max - min) / lines;
 	double majorMinorRatio = floor(majorResolution / minorResolution + 0.5);
@@ -1851,7 +1859,6 @@ bool PlotObject::GetMinorGrid()
 void PlotObject::SetXLabel(wxString text)
 {
 	mAxisBottom->SetLabel(text);
-	mNeedScissorUpdate = true;
 }
 
 //=============================================================================
@@ -1897,7 +1904,6 @@ void PlotObject::SetAxesVisibility(const bool& axesVisible)
 void PlotObject::SetLeftYLabel(wxString text)
 {
 	mAxisLeft->SetLabel(text);
-	mNeedScissorUpdate = true;
 }
 
 //=============================================================================
@@ -1919,7 +1925,6 @@ void PlotObject::SetLeftYLabel(wxString text)
 void PlotObject::SetRightYLabel(wxString text)
 {
 	mAxisRight->SetLabel(text);
-	mNeedScissorUpdate = true;
 }
 
 //=============================================================================
@@ -1941,7 +1946,6 @@ void PlotObject::SetRightYLabel(wxString text)
 void PlotObject::SetTitle(wxString text)
 {
 	mTitleObject->SetText(text);
-	mNeedScissorUpdate = true;
 }
 
 //=============================================================================
@@ -2217,6 +2221,10 @@ void PlotObject::ComputeTransformationMatrices()
 	Eigen::Matrix4d left(Eigen::Matrix4d::Identity());
 	Eigen::Matrix4d right(Eigen::Matrix4d::Identity());
 
+	// Must match the shift applied when rendering the axes and gridlines
+	RenderWindow::ShiftForExactPixelization(left);
+	RenderWindow::ShiftForExactPixelization(right);
+
 	RenderWindow::Translate(left, Eigen::Vector3d(
 		mAxisLeft->GetOffsetFromWindowEdge(),
 		mAxisBottom->GetOffsetFromWindowEdge(), 0.0));
@@ -2256,40 +2264,6 @@ void PlotObject::ComputeTransformationMatrices()
 
 	mRenderer.SetLeftModelview(left);
 	mRenderer.SetRightModelview(right);
-}
-
-//=============================================================================
-// Class:			PlotObject
-// Function:		UpdateScissorArea
-//
-// Description:		Updates the scissor buffer according to the size of the
-//					plot area.
-//
-// Input Arguments:
-//		None
-//
-// Output Arguments:
-//		None
-//
-// Return Value:
-//		None
-//
-//=============================================================================
-void PlotObject::UpdateScissorArea() const
-{
-	assert(!RenderWindow::GLHasError());
-
-	int width, height;
-	mRenderer.GetSize(&width, &height);
-	glEnable(GL_SCISSOR_TEST);
-	glScissor(mAxisLeft->GetOffsetFromWindowEdge(),
-		mAxisBottom->GetOffsetFromWindowEdge(),
-		width - mAxisRight->GetOffsetFromWindowEdge() - mAxisLeft->GetOffsetFromWindowEdge(),
-		height - mAxisTop->GetOffsetFromWindowEdge() - mAxisBottom->GetOffsetFromWindowEdge());
-
-	glDisable(GL_SCISSOR_TEST);
-
-	assert(!RenderWindow::GLHasError());
 }
 
 //=============================================================================

@@ -263,6 +263,25 @@ public:
 	/// Sets visibility to false for all curves.
 	void HideAllCurves();
 
+	/// Combines all changes made during its lifetime into a single update of
+	/// the plot.  Create one of these on the stack before adding, removing or
+	/// modifying several curves.  May be nested.
+	class ScopedUpdate
+	{
+	public:
+		/// Constructor.
+		///
+		/// \param guiInterface Object for which updates should be deferred.
+		explicit ScopedUpdate(GuiInterface& guiInterface);
+		~ScopedUpdate();
+
+		ScopedUpdate(const ScopedUpdate&) = delete;
+		ScopedUpdate& operator=(const ScopedUpdate&) = delete;
+
+	private:
+		GuiInterface& mGuiInterface;
+	};
+
 private:
 	wxFrame* mOwner;
 
@@ -278,6 +297,10 @@ private:
 
 	PlotListGrid* mGrid = nullptr;
 	PlotRenderer* mRenderer = nullptr;
+
+	unsigned int mUpdateDepth = 0;
+	bool mLegendUpdatePending = false;
+	void SetLegendContents();
 
 	wxString mApplicationTitle;
 

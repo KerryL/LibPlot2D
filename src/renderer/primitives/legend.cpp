@@ -94,7 +94,7 @@ void Legend::Update(const unsigned int& i)
 
 		mBufferVector.push_back(BuildBackground());
 
-		mLines.SetWidth(mBorderSize);
+		mLines.SetWidth(mBorderSize * mRenderWindow.GetThinLineWidth());
 		mLines.SetLineColor(mBorderColor);
 		mLines.SetBackgroundColorForAlphaFade();
 		mBufferVector.push_back(BufferInfo());
@@ -237,8 +237,8 @@ void Legend::UpdateBoundingBox()
 			maxStringWidth = boundingBox.xRight;
 	}
 	
-	mWidth = 3 * mEntrySpacing + mSampleLength + maxStringWidth;
-	mHeight = (mTextHeight + mEntrySpacing) * mEntries.size() + mEntrySpacing;
+	mWidth = 3 * GetEntrySpacing() + GetSampleLength() + maxStringWidth;
+	mHeight = (mTextHeight + GetEntrySpacing()) * mEntries.size() + GetEntrySpacing();
 }
 
 //=============================================================================
@@ -855,20 +855,20 @@ Primitive::BufferInfo Legend::BuildBackground() const
 //=============================================================================
 void Legend::BuildMarkers()
 {
-	const unsigned int lineYOffset(mEntrySpacing);
+	const unsigned int lineYOffset(GetEntrySpacing());
 
 	Primitive::BufferInfo buffer;
 
 	double x, y;
 	GetAdjustedPosition(x, y);
 
-	x += mEntrySpacing + 0.5 * mSampleLength;
+	x += GetEntrySpacing() + 0.5 * GetSampleLength();
 	y += mHeight + lineYOffset;
 
 	for (const auto& entry : mEntries)
 	{
-		double halfSize(entry.markerSize * 2.0);// This relationship comes from PlotCurve class
-		y -= mEntrySpacing + mTextHeight;
+		double halfSize(entry.markerSize * 2.0 * mRenderWindow.GetDisplayScale());// This relationship comes from PlotCurve class
+		y -= GetEntrySpacing() + mTextHeight;
 
 		if (halfSize <= 0.0)
 			continue;
@@ -1007,7 +1007,7 @@ Primitive::BufferInfo Legend::AssembleBuffers()
 //=============================================================================
 void Legend::BuildSampleLines()
 {
-	const unsigned int lineYOffset(mEntrySpacing);
+	const unsigned int lineYOffset(GetEntrySpacing());
 
 	double x, y;
 	GetAdjustedPosition(x, y);
@@ -1018,12 +1018,12 @@ void Legend::BuildSampleLines()
 	{
 		mLines.SetLineColor(entry.color);
 		mLines.SetBackgroundColorForAlphaFade();
-		mLines.SetWidth(entry.lineSize);
+		mLines.SetWidth(entry.lineSize * mRenderWindow.GetDisplayScale());
 
-		y -= mEntrySpacing + mTextHeight;
+		y -= GetEntrySpacing() + mTextHeight;
 
 		mBufferVector.push_back(BufferInfo());
-		mLines.Build(x + mEntrySpacing, y, x + mEntrySpacing + mSampleLength,
+		mLines.Build(x + GetEntrySpacing(), y, x + GetEntrySpacing() + GetSampleLength(),
 			y, mBufferVector.back(), Line::UpdateMethod::Manual);
 	}
 }
@@ -1092,10 +1092,52 @@ void Legend::BuildLabelStrings()
 	
 	for (const auto& entry : mEntries)
 	{
-		y -= mEntrySpacing + mTextHeight;
-		mText.SetPosition(x + 2 * mEntrySpacing + mSampleLength, y);
+		y -= GetEntrySpacing() + mTextHeight;
+		mText.SetPosition(x + 2 * GetEntrySpacing() + GetSampleLength(), y);
 		mText.AppendText(entry.text.ToStdString());
 	}
+}
+
+//=============================================================================
+// Class:			Legend
+// Function:		GetEntrySpacing
+//
+// Description:		Returns the entry spacing, scaled for the display.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		unsigned int [physical pixels]
+//
+//=============================================================================
+unsigned int Legend::GetEntrySpacing() const
+{
+	return mRenderWindow.ScalePixels(mEntrySpacing);
+}
+
+//=============================================================================
+// Class:			Legend
+// Function:		GetSampleLength
+//
+// Description:		Returns the length of the sample lines, scaled for the display.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		unsigned int [physical pixels]
+//
+//=============================================================================
+unsigned int Legend::GetSampleLength() const
+{
+	return mRenderWindow.ScalePixels(mSampleLength);
 }
 
 //=============================================================================

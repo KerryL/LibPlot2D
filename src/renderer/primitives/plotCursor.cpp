@@ -45,6 +45,7 @@ PlotCursor::PlotCursor(RenderWindow &mRenderWindow, const Axis &axis)
 	mIsVisible = false;
 	mColor = Color::ColorBlack;
 	mLine.SetLineColor(mColor);
+	mLine.SetWidth(mRenderWindow.GetThinLineWidth());
 
 	SetDrawOrder(2800);
 }
@@ -185,7 +186,7 @@ bool PlotCursor::IsUnder(const unsigned int &pixel)
 		return false;
 
 	// Apparent line width for clicking
-	int width = 2;// [pixels]
+	const int width(mRenderWindow.ScalePixels(2));// [pixels]
 
 	if (abs(int(mLocationAlongAxis - pixel)) <= width && mIsVisible)
 		return true;

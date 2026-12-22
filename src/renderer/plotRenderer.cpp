@@ -221,6 +221,12 @@ END_EVENT_TABLE()
 //=============================================================================
 void PlotRenderer::UpdateDisplay()
 {
+	if (mUpdateLockCount > 0)
+	{
+		mUpdatePending = true;
+		return;
+	}
+
 	if (GetXLogarithmic())
 		mXScaleFunction = DoLogarithmicScale;
 	else
@@ -237,8 +243,67 @@ void PlotRenderer::UpdateDisplay()
 		mRightYScaleFunction = DoLineaerScale;
 
 	mPlot->Update();
+
+	// Only request a repaint here - multiple requests are combined into a single render
 	Refresh();
-	Update();
+}
+
+//=============================================================================
+// Class:			PlotRenderer
+// Function:		BeginUpdate
+//
+// Description:		Defers display updates until the matching call to EndUpdate().
+//					Calls may be nested.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotRenderer::BeginUpdate()
+{
+	++mUpdateLockCount;
+}
+
+//=============================================================================
+// Class:			PlotRenderer
+// Function:		EndUpdate
+//
+// Description:		Ends a block started with BeginUpdate() and performs any
+//					updates that were deferred.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotRenderer::EndUpdate()
+{
+	assert(mUpdateLockCount > 0);
+	if (--mUpdateLockCount > 0)
+		return;
+
+	if (mUpdatePending)
+	{
+		mUpdatePending = false;
+		UpdateDisplay();
+	}
+
+	if (mZoomSavePending)
+	{
+		mZoomSavePending = false;
+		SaveCurrentZoom();
+	}
 }
 
 //=============================================================================
@@ -270,9 +335,9 @@ void PlotRenderer::CreateActors()
 	if (!mPlot->GetAxisFont().empty())
 	{
 		mPlot->Update();// Need to make sure sizes update before we reference them to position the legend
-		const unsigned int offset(5);
+		const unsigned int offset(ScalePixels(5));
 		mLegend = new Legend(*this);
-		mLegend->SetFont(mPlot->GetAxisFont(), 12);
+		mLegend->SetFont(mPlot->GetAxisFont(), 12.0 * GetDisplayScale());
 		mLegend->SetLegendReference(Legend::PositionReference::TopRight);
 		mLegend->SetWindowReference(Legend::PositionReference::TopRight);
 		mLegend->SetPosition(mPlot->GetRightYAxis()->GetOffsetFromWindowEdge() + offset,
@@ -310,7 +375,6 @@ void PlotRenderer::OnSize(wxSizeEvent &event)
 	if (mLegend)
 		mLegend->SetModified();
 
-	mPlot->UpdatePlotAreaSize();
 	UpdateDisplay();
 
 	// Skip this event so the base class OnSize event fires, too
@@ -357,7 +421,7 @@ void PlotRenderer::OnMouseWheelEvent(wxMouseEvent &event)
 	// Adjust the axis limits to achieve zooming
 	double xDelta = (mPlot->GetXMax() - mPlot->GetXMin()) * zoomScaleX * event.GetWheelRotation() / 120.0;
 	double yLeftDelta = (mPlot->GetLeftYMax() - mPlot->GetLeftYMin()) * zoomScaleY * event.GetWheelRotation() / 120.0;
-	double yRightDelta = (mPlot->GetLeftYMax() - mPlot->GetLeftYMin()) * zoomScaleY * event.GetWheelRotation() / 120.0;
+	double yRightDelta = (mPlot->GetRightYMax() - mPlot->GetRightYMin()) * zoomScaleY * event.GetWheelRotation() / 120.0;
 
 	mPlot->SetXMin(mPlot->GetXMin() + xDelta);
 	mPlot->SetXMax(mPlot->GetXMax() - xDelta);
@@ -367,6 +431,7 @@ void PlotRenderer::OnMouseWheelEvent(wxMouseEvent &event)
 	mPlot->SetRightYMax(mPlot->GetRightYMax() - yRightDelta);
 
 	UpdateDisplay();
+	Update();// Repaint immediately to keep interactions smooth
 }
 
 //=============================================================================
@@ -430,6 +495,7 @@ void PlotRenderer::OnMouseMoveEvent(wxMouseEvent &event)
 	mPlot->SetPrettyCurves((mCurveQuality & CurveQuality::HighDrag) != 0);
 	StoreMousePosition(event);
 	UpdateDisplay();
+	Update();// Repaint immediately to keep interactions smooth
 }
 
 //=============================================================================
@@ -545,6 +611,12 @@ bool PlotRenderer::ZoomChanged() const
 //=============================================================================
 void PlotRenderer::SaveCurrentZoom()
 {
+	if (mUpdateLockCount > 0)
+	{
+		mZoomSavePending = true;
+		return;
+	}
+
 	if (!ZoomChanged())
 		return;
 
@@ -1607,7 +1679,7 @@ void PlotRenderer::SetLeftYLabel(wxString text)
 	const int oldOffset(mPlot->GetHorizontalAxisOffset(!mPlot->GetLeftYLabel().IsEmpty()));
 	const int newOffset(mPlot->GetHorizontalAxisOffset(!text.IsEmpty()));
 
-	if (oldOffset != newOffset)
+	if (mLegend && oldOffset != newOffset)
 	{
 		if (mLegend->GetWindowReference() == Legend::PositionReference::BottomCenter ||
 			mLegend->GetWindowReference() == Legend::PositionReference::Center ||
@@ -1644,7 +1716,7 @@ void PlotRenderer::SetRightYLabel(wxString text)
 	const int oldOffset(mPlot->GetHorizontalAxisOffset(!mPlot->GetRightYLabel().IsEmpty()));
 	const int newOffset(mPlot->GetHorizontalAxisOffset(!text.IsEmpty()));
 
-	if (oldOffset != newOffset)
+	if (mLegend && oldOffset != newOffset)
 	{
 		if (mLegend->GetWindowReference() == Legend::PositionReference::BottomCenter ||
 			mLegend->GetWindowReference() == Legend::PositionReference::Center ||

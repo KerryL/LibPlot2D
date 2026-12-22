@@ -22,6 +22,11 @@
 #include "lp2d/utilities/dataset2D.h"
 #include "lp2d/utilities/math/plotMath.h"
 
+// Standard C++ headers
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+
 namespace LibPlot2D
 {
 
@@ -142,7 +147,7 @@ void PlotCurve::Update(const unsigned int& i)
 
 			mLine.SetLineColor(mColor);
 			mLine.SetBackgroundColorForAlphaFade();
-			mLine.SetWidth(mLineSize * lineSizeScale);
+			mLine.SetWidth(mLineSize * lineSizeScale * mRenderWindow.GetDisplayScale());
 			mLine.SetXScale(mXScale);
 			mLine.SetYScale(mYScale);
 
@@ -177,9 +182,12 @@ void PlotCurve::Update(const unsigned int& i)
 	}
 	else
 	{
-		if (mBufferInfo[i].vertexCountModified)
-			InitializeMarkerVertexBuffer();
+		// Marker geometry is much larger than the line itself, so don't build it unless it's needed
+		mMarkersBuilt = NeedsMarkersDrawn();
+		if (!mMarkersBuilt)
+			return;
 
+		InitializeMarkerVertexBuffer();
 		BuildMarkers();
 
 		glBindVertexArray(mBufferInfo[i].GetVertexArrayIndex());
@@ -230,6 +238,7 @@ void PlotCurve::GenerateGeometry()
 	else
 		dynamic_cast<PlotRenderer&>(mRenderWindow).LoadModelviewUniform(PlotRenderer::Modelview::Right);
 
+	SetScissorArea();
 	glEnable(GL_SCISSOR_TEST);
 
 	if (mLineSize > 0.0)
@@ -239,10 +248,10 @@ void PlotCurve::GenerateGeometry()
 		if (mPretty)
 			Line::DoPrettyDraw(mBufferInfo[0].indexBuffer.size());
 		else
-			Line::DoUglyDraw(mBufferInfo[0].vertexCount);
+			Line::DoUglyDraw(mBufferInfo[0].vertexCount, mLine.GetWidth());
 	}
 
-	if (NeedsMarkersDrawn())
+	if (mMarkersBuilt)
 	{
 		glBindVertexArray(mBufferInfo[1].GetVertexArrayIndex());
 		glDrawArrays(GL_TRIANGLES, 0, mBufferInfo[1].vertexCount);
@@ -254,6 +263,35 @@ void PlotCurve::GenerateGeometry()
 	assert(!RenderWindow::GLHasError());
 
 	dynamic_cast<PlotRenderer&>(mRenderWindow).LoadModelviewUniform(PlotRenderer::Modelview::Fixed);
+}
+
+//=============================================================================
+// Class:			PlotCurve
+// Function:		SetScissorArea
+//
+// Description:		Restricts drawing to the plot area.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void PlotCurve::SetScissorArea() const
+{
+	const int left(mXAxis->GetAxisAtMinEnd()->GetOffsetFromWindowEdge());
+	const int right(mXAxis->GetAxisAtMaxEnd()->GetOffsetFromWindowEdge());
+	const int bottom(mXAxis->GetOffsetFromWindowEdge());
+	const int top(mXAxis->GetOppositeAxis()->GetOffsetFromWindowEdge());
+
+	int width, height;
+	mRenderWindow.GetSize(&width, &height);
+	glScissor(left, bottom, std::max(width - left - right, 0),
+		std::max(height - top - bottom, 0));
 }
 
 //=============================================================================
@@ -352,8 +390,8 @@ PlotCurve& PlotCurve::operator=(const PlotCurve &plotCurve)
 //=============================================================================
 void PlotCurve::BuildMarkers()
 {
-	float halfMarkerYSize = 2 * mMarkerSize * mYScale;
-	float halfMarkerXSize = 2 * mMarkerSize * mXScale;
+	float halfMarkerYSize = 2 * mMarkerSize * mRenderWindow.GetDisplayScale() * mYScale;
+	float halfMarkerXSize = 2 * mMarkerSize * mRenderWindow.GetDisplayScale() * mXScale;
 	const unsigned int dimension(mRenderWindow.GetVertexDimension());
 	const unsigned int colorStart(mData.GetNumberOfPoints() * dimension * 6);
 
@@ -521,7 +559,7 @@ PlotCurve::RangeSize PlotCurve::XRangeIsSmall() const
 		- mXAxis->GetAxisAtMaxEnd()->GetOffsetFromWindowEdge()
 		- mXAxis->GetAxisAtMinEnd()->GetOffsetFromWindowEdge()) / points);
 
-	if (spacing > 7)
+	if (spacing > 7 * mRenderWindow.GetDisplayScale())
 		return RangeSize::Small;
 
 	return RangeSize::Large;
@@ -548,7 +586,7 @@ PlotCurve::RangeSize PlotCurve::XRangeIsSmall() const
 //=============================================================================
 PlotCurve::RangeSize PlotCurve::YRangeIsSmall() const
 {
-	const double period(mData.GetY()[1] - mData.GetY()[0]);
+	const double period(fabs(mData.GetY()[1] - mData.GetY()[0]));
 	if (period == 0.0 || !PlotMath::IsValid(period))
 		return RangeSize::Undetermined;
 
@@ -561,7 +599,7 @@ PlotCurve::RangeSize PlotCurve::YRangeIsSmall() const
 		- mYAxis->GetAxisAtMaxEnd()->GetOffsetFromWindowEdge()
 		- mYAxis->GetAxisAtMinEnd()->GetOffsetFromWindowEdge()) / points);
 
-	if (spacing > 7)
+	if (spacing > 7 * mRenderWindow.GetDisplayScale())
 		return RangeSize::Small;
 
 	return RangeSize::Large;

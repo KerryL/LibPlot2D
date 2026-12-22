@@ -803,6 +803,29 @@ void Line::DoUglyDraw(const unsigned int& vertexCount)
 // Class:			Line
 // Function:		DoUglyDraw
 //
+// Description:		Draws the line with the specified width.
+//
+// Input Arguments:
+//		vertexCount	= const unsigned int&
+//		width		= const double& [pixels]
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void Line::DoUglyDraw(const unsigned int& vertexCount, const double& width)
+{
+	glLineWidth(static_cast<float>(width));
+	DoUglyDraw(vertexCount);
+}
+
+//=============================================================================
+// Class:			Line
+// Function:		DoUglyDraw
+//
 // Description:		Draws a line strip using OpenGL lines.
 //
 // Input Arguments:

@@ -95,6 +95,7 @@ bool GuiInterface::LoadFiles(const wxArrayString &fileList)
 	SelectionMap::const_iterator it;
 	DataFile::SelectionData selectionInfo;
 	bool atLeastOneFileLoaded(false);
+	unsigned int firstLoaded(0), lastLoaded(0);
 	for (i = 0; i < fileList.Count(); ++i)
 	{
 		files[i] = mFileTypeManager.GetDataFile(fileList[i]);
@@ -133,11 +134,19 @@ bool GuiInterface::LoadFiles(const wxArrayString &fileList)
 			selectionInfo = it->second;
 
 		loaded[i] = selectionInfo.selections.Count() > 0 && files[i]->Load(selectionInfo);
-		atLeastOneFileLoaded = atLeastOneFileLoaded || loaded[i];
+		if (loaded[i])
+		{
+			if (!atLeastOneFileLoaded)
+				firstLoaded = i;
+			lastLoaded = i;
+			atLeastOneFileLoaded = true;
+		}
 	}
 
 	if (!atLeastOneFileLoaded)
 		return false;
+
+	ScopedUpdate update(*this);
 
 	if (selectionInfo.removeExisting)
 		ClearAllCurves();
@@ -166,7 +175,7 @@ bool GuiInterface::LoadFiles(const wxArrayString &fileList)
 			mOwner->SetTitle(GuiUtilities::ExtractFileNameFromPath(fileList[0]) + _T("- ") + mApplicationTitle);
 	}
 
-	mGenericXAxisLabel = files[0]->GetDescription(0);
+	mGenericXAxisLabel = files[firstLoaded]->GetDescription(0);
 	SetXDataLabel(mGenericXAxisLabel);
 	mRenderer->SaveCurrentZoom();
 
@@ -174,7 +183,7 @@ bool GuiInterface::LoadFiles(const wxArrayString &fileList)
 	if (&fileList != &mLastFilesLoaded)
 		mLastFilesLoaded = fileList;
 	mLastSelectionInfo = selectionInfo;
-	mLastDescriptions = files[files.size() - 1]->GetAllDescriptions();
+	mLastDescriptions = files[lastLoaded]->GetAllDescriptions();
 
 	return true;
 }
@@ -313,6 +322,7 @@ wxString GuiInterface::GenerateTemporaryFileName(const unsigned int &length) con
 //=============================================================================
 void GuiInterface::ClearAllCurves()
 {
+	ScopedUpdate update(*this);
 	while (mPlotList.GetCount() > 0)
 		RemoveCurve(0);
 }
@@ -388,6 +398,7 @@ void GuiInterface::AddCurve(wxString mathString, wxString name,
 //=============================================================================
 void GuiInterface::AddCurve(std::unique_ptr<Dataset2D> data, wxString name, const bool& visible)
 {
+	ScopedUpdate update(*this);
 	mPlotList.Add(std::move(data));
 
 	mRenderer->AddCurve(*mPlotList.Back());
@@ -426,6 +437,7 @@ void GuiInterface::AddCurve(std::unique_ptr<Dataset2D> data, wxString name, cons
 //=============================================================================
 void GuiInterface::HideAllCurves()
 {
+	ScopedUpdate update(*this);
 	for (int row = 1; row < mGrid->GetNumberRows(); ++row)
 	{
 		mGrid->SetCellValue(row, static_cast<int>(PlotListGrid::Column::Visible), _T("0"));
@@ -453,6 +465,8 @@ void GuiInterface::HideAllCurves()
 //=============================================================================
 void GuiInterface::RemoveCurve(const unsigned int &i)
 {
+	ScopedUpdate update(*this);
+
 	if (mGrid)
 	{
 		mGrid->DeleteRows(i + 1);
@@ -468,6 +482,7 @@ void GuiInterface::RemoveCurve(const unsigned int &i)
 
 	UpdateCurveQuality();
 	UpdateLegend();
+	mRenderer->UpdateDisplay();
 }
 
 //=============================================================================
@@ -497,6 +512,7 @@ void GuiInterface::RemoveCurves(wxArrayInt curves)
 		return 0;
 	});
 
+	ScopedUpdate update(*this);
 	for (const auto& curve : curves)
 		// minus 1 because we remove based on curve index, not row index
 		RemoveCurve(curve - 1);
@@ -985,14 +1001,15 @@ void GuiInterface::SetTimeUnits()
 //=============================================================================
 bool GuiInterface::SetTimeUnits(const wxString& unitString)
 {
-	wxString currentLabel(mGrid ? wxString() : mGrid->GetCellValue(0, static_cast<int>(PlotListGrid::Column::Name)));
+	const wxString previousLabel(mGenericXAxisLabel);
 	mGenericXAxisLabel = _T("Time [") + unitString + _T("]");
 	SetXDataLabel(mGenericXAxisLabel);
 
 	double f;
 	if (!GetXAxisScalingFactor(f, nullptr))
 	{
-		SetXDataLabel(currentLabel);
+		mGenericXAxisLabel = previousLabel;
+		SetXDataLabel(mGenericXAxisLabel);
 		return false;
 	}
 
@@ -1030,6 +1047,8 @@ void GuiInterface::ScaleXData(const wxArrayInt& selectedRows)
 		if (factorText.IsEmpty())
 			return;
 	}
+
+	ScopedUpdate update(*this);
 
 	// If applied to the row 0, apply to all curves
 	if (selectedRows.Count() == 1 && selectedRows[0] == 0)
@@ -1092,6 +1111,7 @@ void GuiInterface::ScaleXData(const wxArrayInt& selectedRows)
 void GuiInterface::PlotDerivative(const wxArrayInt& selectedRows)
 {
 	// Create new dataset containing the derivative of dataset and add it to the plot
+	ScopedUpdate update(*this);
 	for (const auto& row : selectedRows)
 	{
 		std::unique_ptr<Dataset2D> newData(std::make_unique<Dataset2D>(
@@ -1122,6 +1142,7 @@ void GuiInterface::PlotDerivative(const wxArrayInt& selectedRows)
 void GuiInterface::PlotIntegral(const wxArrayInt& selectedRows)
 {
 	// Create new dataset containing the integral of dataset and add it to the plot
+	ScopedUpdate update(*this);
 	for (const auto& row : selectedRows)
 	{
 		std::unique_ptr<Dataset2D> newData(std::make_unique<Dataset2D>(
@@ -1152,6 +1173,7 @@ void GuiInterface::PlotIntegral(const wxArrayInt& selectedRows)
 void GuiInterface::PlotRMS(const wxArrayInt& selectedRows)
 {
 	// Create new dataset containing the RMS of dataset and add it to the plot
+	ScopedUpdate update(*this);
 	for (const auto& row : selectedRows)
 	{
 		std::unique_ptr<Dataset2D> newData(std::make_unique<Dataset2D>(
@@ -1223,6 +1245,7 @@ void GuiInterface::BitMask(const wxArrayInt& selectedRows)
 		return;
 	}
 
+	ScopedUpdate update(*this);
 	for (const auto& row : selectedRows)
 	{
 		std::unique_ptr<Dataset2D> newData(std::make_unique<Dataset2D>(
@@ -1263,6 +1286,7 @@ void GuiInterface::TimeShift(const wxArrayInt& selectedRows)
 		return;
 
 	// Create new dataset containing the RMS of dataset and add it to the plot
+	ScopedUpdate update(*this);
 	for (const auto& row : selectedRows)
 	{
 		std::unique_ptr<Dataset2D> newData(
@@ -1299,6 +1323,7 @@ void GuiInterface::UnwrapData(const wxArrayInt& selectedRows)
 		return;
 
 	const double rolloverPoint(dialog.GetRolloverPoint());
+	ScopedUpdate update(*this);
 	for (const auto& row : selectedRows)
 	{
 		std::unique_ptr<Dataset2D> newData(
@@ -1334,6 +1359,7 @@ void GuiInterface::WrapData(const wxArrayInt& selectedRows)
 		return;
 
 	const double rolloverPoint(dialog.GetRolloverPoint());
+	ScopedUpdate update(*this);
 	for (const auto& row : selectedRows)
 	{
 		std::unique_ptr<Dataset2D> newData(
@@ -1417,6 +1443,7 @@ void GuiInterface::FitCurves(const wxArrayInt& selectedRows)
 		return;
 	}
 
+	ScopedUpdate update(*this);
 	for (const auto& row : selectedRows)
 	{
 		wxString name;
@@ -1729,6 +1756,34 @@ std::unique_ptr<Filter> GuiInterface::GetFilter(const FilterParameters &paramete
 //=============================================================================
 void GuiInterface::UpdateLegend()
 {
+	if (mUpdateDepth > 0)
+	{
+		mLegendUpdatePending = true;
+		return;
+	}
+
+	SetLegendContents();
+	mRenderer->UpdateDisplay();
+}
+
+//=============================================================================
+// Class:			GuiInterface
+// Function:		SetLegendContents
+//
+// Description:		Sends the current curve information to the legend.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+void GuiInterface::SetLegendContents()
+{
 	if (!mGrid)// TODO:  Eliminate need for this check
 		return;
 
@@ -1756,7 +1811,63 @@ void GuiInterface::UpdateLegend()
 		entries.push_back(info);
 	}
 	mRenderer->UpdateLegend(entries);
-	mRenderer->UpdateDisplay();
+}
+
+//=============================================================================
+// Class:			GuiInterface::ScopedUpdate
+// Function:		ScopedUpdate
+//
+// Description:		Constructor for ScopedUpdate class.  Defers display updates
+//					for as long as the object exists.
+//
+// Input Arguments:
+//		guiInterface	= GuiInterface&
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+GuiInterface::ScopedUpdate::ScopedUpdate(GuiInterface& guiInterface)
+	: mGuiInterface(guiInterface)
+{
+	if (mGuiInterface.mUpdateDepth++ == 0)
+		mGuiInterface.mRenderer->BeginUpdate();
+}
+
+//=============================================================================
+// Class:			GuiInterface::ScopedUpdate
+// Function:		~ScopedUpdate
+//
+// Description:		Destructor for ScopedUpdate class.  Performs any updates
+//					that were deferred.
+//
+// Input Arguments:
+//		None
+//
+// Output Arguments:
+//		None
+//
+// Return Value:
+//		None
+//
+//=============================================================================
+GuiInterface::ScopedUpdate::~ScopedUpdate()
+{
+	if (--mGuiInterface.mUpdateDepth > 0)
+		return;
+
+	mGuiInterface.mRenderer->EndUpdate();
+
+	// Must be done after the plot is updated, because the legend contents depend on the axis limits
+	if (mGuiInterface.mLegendUpdatePending)
+	{
+		mGuiInterface.mLegendUpdatePending = false;
+		mGuiInterface.SetLegendContents();
+		mGuiInterface.mRenderer->Refresh();
+	}
 }
 
 //=============================================================================
@@ -1925,12 +2036,12 @@ std::unique_ptr<Dataset2D> GuiInterface::GetXZoomedDataset(
 	const std::unique_ptr<const Dataset2D>& fullData) const
 {
 	unsigned int i, startIndex(0), endIndex(0);
-	while (fullData->GetX()[startIndex] < mRenderer->GetXMin() &&
-		startIndex < fullData->GetNumberOfPoints())
+	while (startIndex < fullData->GetNumberOfPoints() &&
+		fullData->GetX()[startIndex] < mRenderer->GetXMin())
 		++startIndex;
 	endIndex = startIndex;
-	while (fullData->GetX()[endIndex] < mRenderer->GetXMax() &&
-		endIndex < fullData->GetNumberOfPoints())
+	while (endIndex < fullData->GetNumberOfPoints() &&
+		fullData->GetX()[endIndex] < mRenderer->GetXMax())
 		++endIndex;
 
 	std::unique_ptr<Dataset2D> data(std::make_unique<Dataset2D>(endIndex - startIndex));

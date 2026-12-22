@@ -59,6 +59,10 @@ public:
 	inline void SetWidth(const double &width)
 	{ assert(width >= 0.0); mHalfWidth = 0.5 * width; }
 
+	/// Gets the line width.
+	/// \returns Line width in pixels.
+	inline double GetWidth() const { return 2.0 * mHalfWidth; }
+
 	/// Sets the line color.
 	///
 	/// \param color Color of the line.
@@ -200,6 +204,15 @@ public:
 	/// \param vertexCount Number of vertices in the corresponding BufferInfo
 	///                    object.
 	static void DoUglyDraw(const unsigned int& vertexCount);
+
+	/// Same as the above, but explicitly sets the line width.  Line width is
+	/// OpenGL state (not stored in the buffers), so it must be set every time
+	/// the line is drawn.
+	///
+	/// \param vertexCount Number of vertices in the corresponding BufferInfo
+	///                    object.
+	/// \param width       Line width in pixels.
+	static void DoUglyDraw(const unsigned int& vertexCount, const double& width);
 
 	/// To be called after creation of Primitive::BufferInfo objects.  This
 	/// method must only be used if geometry was created with a call to Build()
