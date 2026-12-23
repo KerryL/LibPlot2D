@@ -506,12 +506,15 @@ void PlotObject::AddCurve(const Dataset2D &data)
 //=============================================================================
 void PlotObject::FormatPlot()
 {
+	// Must be done first, because the format of the right axis depends on
+	// whether or not it is used
+	SetOriginalAxisLimits();
+
 	UpdateAxesOffsets();
 	FormatTitle();
 	if (mPlotList.size() == 0)
 		return;
 
-	SetOriginalAxisLimits();
 	CheckForZeroRange();
 	CheckAutoScaling();
 	MatchYAxes();

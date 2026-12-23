@@ -250,6 +250,59 @@ TEST(EditsInGridChangePlot)
 	CHECK(!plot.gui->CurveIsOnRightAxis(1));
 }
 
+static int CountDifferences(const wxImage& a, const wxImage& b)
+{
+	if (a.GetSize() != b.GetSize())
+		return -1;
+
+	int count(0);
+	for (int y = 0; y < a.GetHeight(); ++y)
+	{
+		for (int x = 0; x < a.GetWidth(); ++x)
+		{
+			if (a.GetRed(x, y) != b.GetRed(x, y) ||
+				a.GetGreen(x, y) != b.GetGreen(x, y) ||
+				a.GetBlue(x, y) != b.GetBlue(x, y))
+				++count;
+		}
+	}
+	return count;
+}
+
+TEST(RightAxisIsCorrectInFirstRepaint)
+{
+	PlotFixture plot;
+	plot.AddLine(_T("a"), 0.0, 1.0, 1.0, 1.0);
+	plot.AddLine(_T("b"), 0.0, 0.0, 1.0, 200.0);
+	const wxImage original(plot.GetImage());
+
+	// Compare what is displayed after a single update to what further updates display
+	const auto check([&plot]()
+	{
+		plot.ProcessEvents();
+		const wxImage first(plot.renderer->GetImage());
+		CHECK_NEAR(CountDifferences(first, plot.GetImage()), 0, 0);
+		return first;
+	});
+
+	plot.ClickCell(1, Column::RightAxis);
+	CHECK(CountDifferences(check(), original) > 100);
+
+	// Hiding or showing the only curve on the right axis also changes the axis
+	plot.ClickCell(1, Column::Visible);
+	check();
+	plot.ClickCell(1, Column::Visible);
+	check();
+
+	plot.ClickCell(1, Column::RightAxis);
+	CHECK_NEAR(CountDifferences(check(), original), 0, 0);
+
+	plot.ClickCell(1, Column::RightAxis);
+	check();
+	plot.gui->RemoveCurve(1);
+	check();
+}
+
 TEST(HideAllCurvesWithGrid)
 {
 	PlotFixture plot;
