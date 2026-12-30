@@ -204,9 +204,12 @@ RenderWindow::~RenderWindow()
 //=============================================================================
 void RenderWindow::FreeOpenGLObjects()
 {
-	// Need to ensure the proper context is active when OpenGL objects are freed
+	// Need to ensure the proper context is active when OpenGL objects are freed.
+	// Use the context directly, because wxGLCanvas::SetCurrent() requires the
+	// window to be shown, and it may already be hidden when it's being destroyed.
 	std::lock_guard<std::mutex> lock(renderMutex);
-	MakeCurrent();
+	if (mContext)
+		mContext->SetCurrent(*this);
 
 	for (auto& s : mShaders)
 		glDeleteProgram(s.programId);
