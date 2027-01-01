@@ -415,23 +415,10 @@ bool RenderWindow::DrawScene()
 			}
 
 			// Sort the primitives by Color.GetAlpha to ensure that transparent objects are rendered last
-			Primitive* firstTransparentPrimitive(nullptr);
 			if (mNeedAlphaSort)
 			{
 				std::sort(mPrimitiveList.begin(), mPrimitiveList.end(), AlphaSortPredicate);
 				mNeedAlphaSort = false;
-
-				if (mView3D)
-				{
-					for (const auto& p : mPrimitiveList)
-					{
-						if (p->GetColor().GetAlpha() < 1.0)
-						{
-							firstTransparentPrimitive = p.get();
-							break;
-						}
-					}
-				}
 			}
 
 			// Generally, all objects will have the same draw order and this won't do anything,
@@ -446,12 +433,14 @@ bool RenderWindow::DrawScene()
 			// by calling RenderWindow::UseDefaultProgram() at the end of GenerateGeometry()
 			for (auto& p : mPrimitiveList)
 			{
-				if (firstTransparentPrimitive && p.get() == firstTransparentPrimitive)
-					glDepthMask(GL_FALSE);
+				// Transparent objects must not hide what's behind them.  This must be done every time
+				// we render (not only after sorting), or else their appearance changes between renders.
+				if (mView3D)
+					glDepthMask(p->GetColor().GetAlpha() < 1.0 ? GL_FALSE : GL_TRUE);
 				p->Draw();
 			}
 
-			if (firstTransparentPrimitive)
+			if (mView3D)
 				glDepthMask(GL_TRUE);
 
 			lastViewportConfigured = viewport;
